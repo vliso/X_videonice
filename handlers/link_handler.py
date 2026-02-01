@@ -58,6 +58,8 @@ class LinkHandler:
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,  # 支持转推，不解析格式
+            "proxy": "",  # 禁用代理
+            "ignoreerrors": True,  # 忽略错误
         }
 
         # 添加 Cookie 支持（用于 18+ 内容）
@@ -140,6 +142,8 @@ class LinkHandler:
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,  # 支持转推
+            "proxy": "",  # 禁用代理
+            "ignoreerrors": True,  # 忽略无视频错误，继续提取图片
         }
 
         # 添加 Cookie 支持
@@ -160,7 +164,9 @@ class LinkHandler:
                     False,  # download=False
                 )
         except Exception as e:
-            logger.error(f"Error extracting content from {url}: {e}")
+            # 某些推文没有视频时 yt-dlp 会抛出异常
+            # 但可能包含图片信息，记录日志但不返回
+            logger.debug(f"Error extracting content from {url}: {e}")
         finally:
             # 清理临时 cookie 文件
             if cookie_file:

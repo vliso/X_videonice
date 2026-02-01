@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XVideo - X/Twitter 视频下载</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <!-- 头部 -->
+        <header class="header">
+            <div class="logo">
+                <svg class="logo-icon" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+                </svg>
+                <span class="logo-text">XVideo</span>
+            </div>
+            <p class="tagline">X/Twitter 视频下载工具</p>
+        </header>
+
+        <!-- 主输入区 -->
+        <main class="main">
+            <div class="input-section">
+                <div class="input-wrapper">
+                    <input
+                        type="text"
+                        id="urlInput"
+                        class="url-input"
+                        placeholder="粘贴 X/Twitter 推文链接..."
+                        autocomplete="off"
+                    >
+                    <button id="pasteBtn" class="paste-btn" title="从剪贴板粘贴">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                        </svg>
+                    </button>
+                </div>
+                <button id="fetchBtn" class="fetch-btn">
+                    <span class="btn-text">获取视频</span>
+                    <span class="btn-loading" style="display: none;">
+                        <svg class="spinner" viewBox="0 0 24 24">
+                            <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
+                        </svg>
+                        <span>获取中...</span>
+                    </span>
+                </button>
+            </div>
+
+            <!-- 错误提示 -->
+            <div id="errorMsg" class="error-msg" style="display: none;"></div>
+
+            <!-- 结果展示区 -->
+            <div id="resultSection" class="result-section" style="display: none;">
+                <!-- 视频结果 -->
+                <div id="videoResult" class="video-result" style="display: none;">
+                    <div class="result-header">
+                        <svg class="result-icon video-icon" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M8 5v14l11-7z"/>
+                        </svg>
+                        <h3>视频</h3>
+                    </div>
+                    <div class="video-info">
+                        <p id="videoTitle" class="video-title"></p>
+                        <div class="video-meta">
+                            <span id="videoDuration"></span>
+                            <span id="videoResolution"></span>
+                        </div>
+                    </div>
+                    <a id="downloadVideoBtn" class="download-btn" href="#" target="_blank">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+                        </svg>
+                        下载视频
+                    </a>
+                </div>
+
+                <!-- 图片结果 -->
+                <div id="photosResult" class="photos-result" style="display: none;">
+                    <div class="result-header">
+                        <svg class="result-icon photo-icon" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M21 19V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z"/>
+                        </svg>
+                        <h3>图片 (<span id="photoCount">0</span>)</h3>
+                    </div>
+                    <div id="photosGrid" class="photos-grid"></div>
+                </div>
+            </div>
+        </main>
+
+        <!-- 使用说明 -->
+        <section class="instructions">
+            <h3>使用说明</h3>
+            <ol class="steps">
+                <li>在 X/Twitter App 中，点击推文的「分享」按钮</li>
+                <li>选择「复制链接」</li>
+                <li>将链接粘贴到上方输入框</li>
+                <li>点击「获取视频」按钮</li>
+                <li>等待解析完成后，点击下载按钮保存</li>
+            </ol>
+        </section>
+
+        <!-- iOS 快捷指令 -->
+        <section class="shortcut-section">
+            <h3>iOS 快捷指令</h3>
+            <p>使用快捷指令可一键保存视频到相册</p>
+            <a href="https://www.icloud.com/shortcuts/[你的快捷指令ID]" class="shortcut-link">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+                </svg>
+                获取快捷指令
+            </a>
+        </section>
+
+        <!-- 页脚 -->
+        <footer class="footer">
+            <p>支持视频和图片下载 | 无需登录 | 开源项目</p>
+        </footer>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
