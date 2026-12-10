@@ -3,121 +3,251 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>XVideo - X/Twitter 视频下载</title>
+    <title>XVideo — X / Twitter 媒体解析</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('xvideo_theme_v1');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                document.documentElement.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        })();
+    </script>
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-    <div class="container">
-        <!-- 头部 -->
-        <header class="header">
-            <div class="logo">
-                <svg class="logo-icon" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
-                </svg>
-                <span class="logo-text">XVideo</span>
-            </div>
-            <p class="tagline">X/Twitter 视频下载工具</p>
-        </header>
+    <!-- 背景层：Swarm Cursor 全屏舒缓散布 + 局部鼠标吸引粒子群 -->
+    <canvas id="swarmCanvas" class="bg-canvas swarm-canvas" aria-hidden="true"></canvas>
 
-        <!-- 主输入区 -->
-        <main class="main">
-            <div class="input-section">
-                <div class="input-wrapper">
-                    <input
-                        type="text"
-                        id="urlInput"
-                        class="url-input"
-                        placeholder="粘贴 X/Twitter 推文链接..."
-                        autocomplete="off"
-                    >
-                    <button id="pasteBtn" class="paste-btn" title="从剪贴板粘贴">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
-                        </svg>
-                    </button>
-                </div>
-                <button id="fetchBtn" class="fetch-btn">
-                    <span class="btn-text">获取视频</span>
-                    <span class="btn-loading" style="display: none;">
-                        <svg class="spinner" viewBox="0 0 24 24">
-                            <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
-                        </svg>
-                        <span>获取中...</span>
-                    </span>
-                </button>
-            </div>
+    <!-- 自定义指针：Target Cursor（中心准星 + 4 个独立锁定角标） -->
+    <div id="targetCursor" class="target-cursor" aria-hidden="true">
+        <div class="tc-dot"></div>
+        <span class="tc-corner tc-tl"></span>
+        <span class="tc-corner tc-tr"></span>
+        <span class="tc-corner tc-br"></span>
+        <span class="tc-corner tc-bl"></span>
+    </div>
 
-            <!-- 错误提示 -->
-            <div id="errorMsg" class="error-msg" style="display: none;"></div>
-
-            <!-- 结果展示区 -->
-            <div id="resultSection" class="result-section" style="display: none;">
-                <!-- 视频结果 -->
-                <div id="videoResult" class="video-result" style="display: none;">
-                    <div class="result-header">
-                        <svg class="result-icon video-icon" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M8 5v14l11-7z"/>
-                        </svg>
-                        <h3>视频</h3>
-                    </div>
-                    <div class="video-info">
-                        <p id="videoTitle" class="video-title"></p>
-                        <div class="video-meta">
-                            <span id="videoDuration"></span>
-                            <span id="videoResolution"></span>
-                        </div>
-                    </div>
-                    <a id="downloadVideoBtn" class="download-btn" href="#" target="_blank">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
-                        </svg>
-                        下载视频
-                    </a>
-                </div>
-
-                <!-- 图片结果 -->
-                <div id="photosResult" class="photos-result" style="display: none;">
-                    <div class="result-header">
-                        <svg class="result-icon photo-icon" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M21 19V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z"/>
-                        </svg>
-                        <h3>图片 (<span id="photoCount">0</span>)</h3>
-                    </div>
-                    <div id="photosGrid" class="photos-grid"></div>
-                </div>
-            </div>
-        </main>
-
-        <!-- 使用说明 -->
-        <section class="instructions">
-            <h3>使用说明</h3>
-            <ol class="steps">
-                <li>在 X/Twitter App 中，点击推文的「分享」按钮</li>
-                <li>选择「复制链接」</li>
-                <li>将链接粘贴到上方输入框</li>
-                <li>点击「获取视频」按钮</li>
-                <li>等待解析完成后，点击下载按钮保存</li>
-            </ol>
-        </section>
-
-        <!-- iOS 快捷指令 -->
-        <section class="shortcut-section">
-            <h3>iOS 快捷指令</h3>
-            <p>使用快捷指令可一键保存视频到相册</p>
-            <a href="https://www.icloud.com/shortcuts/[你的快捷指令ID]" class="shortcut-link">
+    <!-- 顶部极简悬浮液态胶囊 -->
+    <nav class="top-dock glass-pill" aria-label="主导航">
+        <div class="brand">
+            <span class="brand-mark" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="currentColor">
                     <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
                 </svg>
-                获取快捷指令
-            </a>
-        </section>
+            </span>
+            <span class="brand-name">XVideo</span>
+        </div>
 
-        <!-- 页脚 -->
-        <footer class="footer">
-            <p>支持视频和图片下载 | 无需登录 | 开源项目</p>
-        </footer>
+        <button id="themeToggle" class="icon-pill-btn cursor-target" type="button" aria-label="切换浅色或深色主题" title="切换浅色 / 深色模式">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+            </svg>
+        </button>
+    </nav>
+
+    <main class="stage">
+        <!-- 标题（解析出结果后平滑收起，释放一屏空间） -->
+        <header class="hero">
+            <div class="hero-inner">
+                <h1>X / Twitter 媒体解析</h1>
+                <p class="subtitle">粘贴推文链接，自动提取最高画质渐进式 MP4 与高清原图。</p>
+            </div>
+        </header>
+
+        <!-- 核心液态玻璃输入卡片（外层 Canvas 淡紫色 Electric Border + 内部 Siri 液态光晕） -->
+        <div class="electric-card-shell" data-electric="true">
+            <section class="glass-card composer" id="composerCard">
+                <div class="siri-rim" aria-hidden="true"></div>
+                <div class="specular-layer" aria-hidden="true"></div>
+                <div class="composer-row">
+                    <div class="input-capsule">
+                        <span class="input-leading-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/>
+                                <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/>
+                            </svg>
+                        </span>
+                        <input
+                            type="url"
+                            id="urlInput"
+                            class="url-input"
+                            placeholder="粘贴 https://x.com/user/status/... 推文链接"
+                            autocomplete="off"
+                            spellcheck="false"
+                            aria-label="X 或 Twitter 推文链接"
+                        >
+                        <button id="clearBtn" class="ghost-icon-btn cursor-target" type="button" title="清空" aria-label="清空输入" style="display: none;">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <path d="M18 6L6 18M6 6l12 12"/>
+                            </svg>
+                        </button>
+                        <button id="pasteBtn" class="ghost-pill-btn cursor-target" type="button" title="从剪贴板粘贴">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                                <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                            </svg>
+                            <span>粘贴</span>
+                        </button>
+                    </div>
+
+                    <button id="fetchBtn" class="star-border-btn primary-star cursor-target" type="button">
+                        <span class="star-inner">
+                            <span class="btn-text">解析媒体</span>
+                            <span class="btn-loading" style="display: none;">
+                                <span class="liquid-spinner" aria-hidden="true"></span>
+                                <span>解析中</span>
+                            </span>
+                        </span>
+                    </button>
+                </div>
+
+                <div class="composer-meta">
+                    <div class="supported-hosts">
+                        <span>x.com</span>
+                        <span>twitter.com</span>
+                        <span>mobile.x.com</span>
+                    </div>
+                    <div id="recentHistory" class="recent-history" style="display: none;"></div>
+                </div>
+
+                <div id="errorMsg" class="glass-alert" role="alert" style="display: none;"></div>
+            </section>
+        </div>
+
+        <!-- 抽屉外层容器：控制 0fr -> 1fr 缓慢向下展开 -->
+        <div id="resultDrawer" class="result-drawer" aria-hidden="true">
+            <div class="result-drawer-inner">
+                <div id="resultShell" class="electric-card-shell" data-electric="true">
+                    <section id="resultSection" class="glass-card result-panel" aria-live="polite">
+                        <div class="siri-rim" aria-hidden="true"></div>
+                        <div class="specular-layer" aria-hidden="true"></div>
+
+                        <!-- 推文头部（已移除重复的右上角复制按钮，仅保留统计徽章） -->
+                        <div id="tweetBox" class="tweet-original-box">
+                            <div class="tweet-author-row">
+                                <div class="tweet-author-left">
+                                    <img id="tweetAvatar" class="tweet-avatar" alt="作者头像" style="display: none;">
+                                    <div class="tweet-author-meta">
+                                        <span id="tweetAuthorName" class="author-name"></span>
+                                        <span id="tweetAuthorHandle" class="author-handle"></span>
+                                    </div>
+                                </div>
+                                <span id="mediaSummaryBadge" class="count-pill"></span>
+                            </div>
+                            <pre id="tweetRawText" class="tweet-raw-text" style="display: none;"></pre>
+                        </div>
+
+                        <!-- 统一全媒体画廊（支持单/多视频、实况动图 GIF、多张高清原图混排） -->
+                        <div id="mediaGallery" class="media-gallery"></div>
+
+                        <!-- 底部操作栏：批量下载 + 复制推文原格式 + 复制直链 -->
+                        <div class="result-footer-actions">
+                            <button id="downloadAllBtn" class="star-border-btn primary-star cursor-target" type="button" style="display: none;">
+                                <span class="star-inner">
+                                    <span id="downloadAllLabel">下载全部媒体</span>
+                                </span>
+                            </button>
+                            <button id="copyRawTextBtn" class="star-border-btn secondary-star cursor-target" type="button">
+                                <span class="star-inner">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                                        <polyline points="14 2 14 8 20 8"/>
+                                        <line x1="16" y1="13" x2="8" y2="13"/>
+                                        <line x1="16" y1="17" x2="8" y2="17"/>
+                                    </svg>
+                                    <span id="copyRawTextLabel">复制推文原格式</span>
+                                </span>
+                            </button>
+                            <button id="copyAllLinksBtn" class="star-border-btn secondary-star cursor-target" type="button">
+                                <span class="star-inner">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="9" y="9" width="13" height="13" rx="2"/>
+                                        <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                                    </svg>
+                                    <span id="copyAllLinksLabel">复制直链</span>
+                                </span>
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部两张极简液态辅助卡片（克制淡紫液态静边，突出主卡片电流焦点） -->
+        <section class="utility-grid">
+            <article class="glass-card utility-card">
+                <div class="siri-rim" aria-hidden="true"></div>
+                <div class="specular-layer" aria-hidden="true"></div>
+                <h3>三步完成保存</h3>
+                <ol class="step-list">
+                    <li><span>1</span>在 X 推文点击分享并复制链接</li>
+                    <li><span>2</span>粘贴到上方输入框并点击解析媒体</li>
+                    <li><span>3</span>点击流式下载在当前页直接保存 MP4</li>
+                </ol>
+            </article>
+
+            <article class="glass-card utility-card shortcut-card">
+                <div class="siri-rim" aria-hidden="true"></div>
+                <div class="specular-layer" aria-hidden="true"></div>
+                <h3>Apple 快捷指令</h3>
+                <p class="utility-desc">一键添加到 iPhone / Mac 快捷指令，复制 X 链接即可自动保存原画视频到相册。</p>
+                <div class="shortcut-actions">
+                    <a id="addShortcutBtn" class="star-border-btn primary-star shortcut-btn cursor-target" href="#shortcut" rel="noopener noreferrer">
+                        <span class="star-inner">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="4" y="4" width="16" height="16" rx="4.5"/>
+                                <path d="M9 12h6M12 9v6"/>
+                            </svg>
+                            <span>添加到 Apple 快捷指令</span>
+                        </span>
+                    </a>
+                </div>
+            </article>
+        </section>
+    </main>
+
+    <!-- 未配置 iCloud 链接时的极简液态引导弹窗 -->
+    <div id="shortcutModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shortcutModalTitle" style="display: none;">
+        <div class="glass-card modal-card">
+            <div class="siri-rim" aria-hidden="true"></div>
+            <div class="modal-header">
+                <h3 id="shortcutModalTitle">添加到 Apple 快捷指令</h3>
+                <button id="closeShortcutModal" class="ghost-icon-btn cursor-target" type="button" aria-label="关闭弹窗">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="modal-desc">苹果 iOS 15+ 要求通过 iCloud 分享链接一键添加。可在下方立即唤起快捷指令 App 创建，或在 <code>.env</code> 填入 <code>IOS_SHORTCUT_URL</code> 后实现点击直跳。</p>
+            <div class="api-pill modal-api">
+                <code id="shortcutApiUrl">/download?url=</code>
+                <button id="copyShortcutApiBtn" class="ghost-pill-btn compact cursor-target" type="button">复制接口</button>
+            </div>
+            <div class="modal-actions">
+                <a id="openShortcutsAppBtn" class="star-border-btn primary-star cursor-target" href="shortcuts://create-shortcut">
+                    <span class="star-inner"><span>打开 Apple 快捷指令</span></span>
+                </a>
+                <a class="star-border-btn secondary-star cursor-target" href="/shortcut" download="XVideo.shortcut">
+                    <span class="star-inner"><span>下载 .shortcut 模板</span></span>
+                </a>
+            </div>
+        </div>
     </div>
 
+    <footer class="footer">
+        <p>XVideo · 本地流式代理下载 · 无需登录</p>
+    </footer>
+
+    <div id="toast" class="glass-toast" role="status" aria-live="polite"></div>
+
+    <script src="/static/effects.js"></script>
     <script src="/static/app.js"></script>
 </body>
 </html>

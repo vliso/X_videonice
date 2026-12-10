@@ -31,12 +31,12 @@ def test_config_defaults(monkeypatch):
 
 
 def test_config_missing_bot_token(monkeypatch):
-    """测试缺少 BOT_TOKEN 时抛出错误"""
+    """测试未设置 BOT_TOKEN 时默认为空字符串（Web 模式可独立启动）"""
     monkeypatch.delenv("BOT_TOKEN", raising=False)
 
     from config import Config
-    with pytest.raises(ValidationError):
-        Config()
+    config = Config(_env_file=None)
+    assert config.bot_token == ""
 
 
 def test_config_invalid_rate_limit(monkeypatch):

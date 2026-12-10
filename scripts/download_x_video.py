@@ -52,8 +52,8 @@ async def download_video(url: str, output_dir: str = None):
 
     output_path.mkdir(parents=True, exist_ok=True)
 
-    # 生成文件名（清理特殊字符）
-    safe_title = "".join(c for c in video_info.title if c.isalnum() or c in (' ', '-', '_')).strip()
+    # 生成文件名（清理特殊字符并限制长度，避免超过文件系统 255 字节上限）
+    safe_title = "".join(c for c in video_info.title if c.isalnum() or c in (' ', '-', '_')).strip()[:80]
     if not safe_title:
         safe_title = "twitter_video"
 
@@ -78,8 +78,10 @@ async def download_video(url: str, output_dir: str = None):
             'quiet': True,
             'no_warnings': True,
             'outtmpl': f'{full_path.with_suffix("")}.%(ext)s',
+            'format': 'best[ext=mp4]/bestvideo+bestaudio/best',
             'merge_output_format': 'mp4',
-            'overwrite': True,
+            'overwrites': True,
+            'concurrent_fragment_downloads': 8,
         }
 
         # 添加 Cookie 支持
@@ -89,10 +91,10 @@ async def download_video(url: str, output_dir: str = None):
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                await asyncio.get_event_loop().run_in_executor(
+                await asyncio.get_running_loop().run_in_executor(
                     None,
                     ydl.download,
-                    [video_info.url]
+                    [url]
                 )
             print()
             print("✅ 下载完成!")

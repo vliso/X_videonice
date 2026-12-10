@@ -3,6 +3,16 @@ import re
 from urllib.parse import urlparse
 
 
+ALLOWED_DOMAINS = {
+    "x.com",
+    "www.x.com",
+    "mobile.x.com",
+    "twitter.com",
+    "www.twitter.com",
+    "mobile.twitter.com",
+}
+
+
 def is_x_video_url(url: str) -> bool:
     """验证是否为 X/Twitter 推文链接"""
     if not url:
@@ -13,7 +23,7 @@ def is_x_video_url(url: str) -> bool:
         domain = parsed.netloc.lower()
 
         # 检查域名
-        if domain not in ["x.com", "twitter.com", "www.x.com", "www.twitter.com"]:
+        if domain not in ALLOWED_DOMAINS:
             return False
 
         # 检查路径是否包含 /status/

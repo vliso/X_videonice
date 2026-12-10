@@ -1,6 +1,21 @@
 // Cloudflare Worker - Twitter/X Proxy
 // 用于代理 Twitter/X 视频和图片请求
 
+// 仅允许代理 Twitter/X 相关域名，防止成为开放代理（SSRF）
+const ALLOWED_HOSTS = new Set([
+  'x.com',
+  'www.x.com',
+  'mobile.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'mobile.twitter.com',
+  'api.x.com',
+  'api.twitter.com',
+  'video.twimg.com',
+  'pbs.twimg.com',
+  'abs.twimg.com',
+]);
+
 export default {
   async fetch(request, env, ctx) {
     // 处理 CORS 预检请求
@@ -25,10 +40,27 @@ export default {
         });
       }
 
-      // 代理路径格式: /https://xxx 或 /http://xxx
+      // 代理路径格式: /https://xxx 或 /https%3A%2F%2Fxxx
       if (path.startsWith('/http')) {
-        // 提取目标 URL
-        const targetUrl = path.substring(1); // 去掉开头的 /
+        let rawTarget;
+        try {
+          rawTarget = decodeURIComponent(path.substring(1)) + url.search;
+        } catch {
+          return new Response('Invalid encoded URL', { status: 400 });
+        }
+
+        let parsedTarget;
+        try {
+          parsedTarget = new URL(rawTarget);
+        } catch {
+          return new Response('Invalid target URL', { status: 400 });
+        }
+
+        if (!['http:', 'https:'].includes(parsedTarget.protocol) || !ALLOWED_HOSTS.has(parsedTarget.hostname)) {
+          return new Response('Forbidden target host', { status: 403 });
+        }
+
+        const targetUrl = parsedTarget.toString();
 
         // 构建代理请求头
         const headers = new Headers();

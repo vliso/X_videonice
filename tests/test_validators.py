@@ -6,7 +6,10 @@ from utils.validators import is_x_video_url, extract_tweet_id
 def test_valid_x_url():
     """测试有效的 X 链接"""
     assert is_x_video_url("https://x.com/user/status/123456789") is True
+    assert is_x_video_url("https://www.x.com/user/status/123456789") is True
+    assert is_x_video_url("https://mobile.x.com/user/status/123456789") is True
     assert is_x_video_url("https://twitter.com/user/status/123456789") is True
+    assert is_x_video_url("https://mobile.twitter.com/user/status/123456789") is True
     assert is_x_video_url("https://x.com/user/status/123456789/video/1") is True
 
 

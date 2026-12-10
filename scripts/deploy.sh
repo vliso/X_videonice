@@ -18,7 +18,7 @@ if [ -z "$1" ]; then
 fi
 
 SERVER=$1
-PROJECT_NAME="avdoulou"
+PROJECT_NAME="xvideo"
 REMOTE_DIR="/opt/$PROJECT_NAME"
 
 echo -e "${GREEN}========================================${NC}"
@@ -37,7 +37,7 @@ echo -e "${GREEN}✓ .env 文件存在${NC}"
 
 # 2. 创建服务器目录
 echo -e "${YELLOW}[2/6] 创建服务器目录...${NC}"
-ssh $SERVER "sudo mkdir -p $REMOTE_DIR && sudo chown \$USER:$REMOTE_DIR"
+ssh "$SERVER" "sudo mkdir -p '$REMOTE_DIR' && sudo chown \"\$USER:\$USER\" '$REMOTE_DIR'"
 echo -e "${GREEN}✓ 服务器目录已创建: $REMOTE_DIR${NC}"
 
 # 3. 上传文件
@@ -55,19 +55,18 @@ echo -e "${GREEN}✓ 文件上传完成${NC}"
 
 # 4. 安装 Docker（如果未安装）
 echo -e "${YELLOW}[4/6] 检查 Docker...${NC}"
-ssh $SERVER "command -v docker >/dev/null 2>&1 || { echo '安装 Docker...'; curl -fsSL https://get.docker.com | sh; }"
-ssh $SERVER "command -v docker-compose >/dev/null 2>&1 || { echo '安装 docker-compose...'; sudo apt-get install -y docker-compose; }"
+ssh "$SERVER" "command -v docker >/dev/null 2>&1 || { echo '安装 Docker...'; curl -fsSL https://get.docker.com | sh; }"
 echo -e "${GREEN}✓ Docker 已就绪${NC}"
 
 # 5. 构建并启动容器
 echo -e "${YELLOW}[5/6] 启动服务...${NC}"
-ssh $SERVER "cd $REMOTE_DIR && docker-compose down && docker-compose build && docker-compose up -d"
+ssh "$SERVER" "cd '$REMOTE_DIR' && docker compose down && docker compose build && docker compose up -d"
 echo -e "${GREEN}✓ 服务已启动${NC}"
 
 # 6. 检查服务状态
 echo -e "${YELLOW}[6/6] 检查服务状态...${NC}"
 sleep 3
-ssh $SERVER "docker ps --filter 'name=avdoulou' --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'"
+ssh "$SERVER" "cd '$REMOTE_DIR' && docker compose ps"
 echo ""
 
 # 获取服务器 IP

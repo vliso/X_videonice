@@ -19,6 +19,8 @@ class MessageHandler:
 
     def _check_whitelist(self, update: Update) -> bool:
         """检查用户是否在白名单中"""
+        if not update.effective_user:
+            return False
         user_id = update.effective_user.id
         if not self.config.is_user_allowed(user_id):
             self.logger.warning(f"Unauthorized access attempt from user_id: {user_id}")
@@ -66,6 +68,9 @@ class MessageHandler:
 
     async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """处理普通消息"""
+        if not update.message:
+            return
+
         if not self._check_whitelist(update):
             await update.message.reply_text("❌ 你没有权限使用此 Bot")
             return
@@ -85,40 +90,65 @@ class MessageHandler:
         processing_msg = await update.message.reply_text("⏳ 正在解析...")
 
         try:
-            # 先检查内容类型
-            content = await self.link_handler.extract_x_content(text)
-
-            await processing_msg.delete()
-
-            if content["type"] == "video":
-                # 处理视频 - 返回直链
-                await self._handle_video(update, text)
-            elif content["type"] == "photos":
-                # 处理图片 - 返回直链
-                await self._handle_photos(update, content["items"])
-            else:
-                await update.message.reply_text("❌ 该推文不包含视频或图片")
-
+            # 统一使用双引擎全量解析（支持多视频、实况动图、多原图及原格式正文）
+            content = await self.link_handler.extract_full_tweet(text)
         except Exception as e:
-            await processing_msg.delete()
             await update.message.reply_text("❌ 处理失败，请稍后重试")
             self.logger.error(f"Failed to handle {text[:50]}...: {e}", exc_info=True)
+            return
+        finally:
+            try:
+                await processing_msg.delete()
+            except Exception:
+                pass
 
-    async def _handle_video(self, update: Update, url: str) -> None:
-        """处理视频 - 返回直链"""
+        media = content.get("media") or []
+        tweet = content.get("tweet") or {}
+        if not media and not tweet.get("raw_text"):
+            await update.message.reply_text("❌ 该推文不包含视频、图片或可解析内容")
+            return
+
+        lines = []
+        author = tweet.get("author_name") or tweet.get("author_handle")
+        if author:
+            handle = f" (@{tweet['author_handle']})" if tweet.get("author_handle") else ""
+            lines.append(f"👤 {author}{handle}")
+        if tweet.get("raw_text"):
+            lines.append("")
+            lines.append(tweet["raw_text"].strip()[:600])
+
+        if media:
+            lines.append("")
+            lines.append(f"📦 共解析到 {len(media)} 项媒体：")
+            kind_labels = {"video": "🎬 视频", "gif": "🎞️ 实况动图", "photo": "🖼️ 原图"}
+            for item in media:
+                label = kind_labels.get(item.get("kind"), "📎 媒体")
+                size_info = f" ({item['width']}x{item['height']})" if item.get("width") and item.get("height") else ""
+                lines.append(f"{item['index'] + 1}. {label}{size_info}\n{item.get('url', '')}")
+
+        await update.message.reply_text("\n".join(lines)[:4000])
+
+    async def _handle_video_item(self, update: Update, item: dict) -> None:
+        """处理已解析的视频字典 - 返回直链"""
         try:
-            video_info = await self.link_handler.parse_x_video(url)
-            if video_info:
-                message = f"""🎬 视频直链
-
-📌 {video_info.title}
-📐 {video_info.width}x{video_info.height}
-⏱️ {video_info.duration}秒
-
-🔗 {video_info.url}"""
-                await update.message.reply_text(message)
-            else:
+            best_fmt = LinkHandler.select_best_video_format(item.get("formats", []))
+            video_url = (best_fmt.get("url") if best_fmt else None) or item.get("url")
+            if not video_url:
                 await update.message.reply_text("❌ 无法获取视频链接")
+                return
+
+            title = item.get("title", "Unknown")
+            width = (best_fmt.get("width") if best_fmt else None) or item.get("width", 0)
+            height = (best_fmt.get("height") if best_fmt else None) or item.get("height", 0)
+            duration = int(item.get("duration") or 0)
+            message = f"""🎬 视频直链
+
+📌 {title}
+📐 {width}x{height}
+⏱️ {duration}秒
+
+🔗 {video_url}"""
+            await update.message.reply_text(message)
 
         except Exception as e:
             await update.message.reply_text("❌ 处理失败，请稍后重试")

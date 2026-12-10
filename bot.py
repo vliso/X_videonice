@@ -1,6 +1,5 @@
 # bot.py
 import logging
-import signal
 import sys
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters
@@ -59,17 +58,7 @@ def main():
         MessageHandler(filters.TEXT & ~filters.COMMAND, msg_handler.handle_message)
     )
 
-    # 信号处理器
-    def signal_handler(sig, frame):
-        logging.info("接收到退出信号，正在关闭 Bot...")
-        print("\n正在关闭 Bot...")
-        application.stop_running()
-        sys.exit(0)
-
-    signal.signal(signal.SIGINT, signal_handler)
-    signal.signal(signal.SIGTERM, signal_handler)
-
-    # 启动 Bot
+    # 启动 Bot（python-telegram-bot 内置 SIGINT/SIGTERM 优雅关闭处理）
     try:
         print("Bot 启动中...")
         application.run_polling(allowed_updates=Update.ALL_TYPES)

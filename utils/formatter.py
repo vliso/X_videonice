@@ -16,9 +16,9 @@ __all__ = ['format_success_message', 'format_error_message']
 
 def format_success_message(video: VideoInfo) -> str:
     """格式化成功消息"""
-    # 格式化时长
-    minutes = video.duration // 60
-    seconds = video.duration % 60
+    # 格式化时长（兼容浮点数时长）
+    total_seconds = int(video.duration or 0)
+    minutes, seconds = divmod(total_seconds, 60)
     duration_str = f"{minutes}:{seconds:02d}"
 
     # 格式化分辨率
