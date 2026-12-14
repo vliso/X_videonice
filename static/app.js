@@ -26,6 +26,13 @@ const closeShortcutModal = document.getElementById('closeShortcutModal');
 const shortcutApiUrl = document.getElementById('shortcutApiUrl');
 const copyShortcutApiBtn = document.getElementById('copyShortcutApiBtn');
 const openShortcutsAppBtn = document.getElementById('openShortcutsAppBtn');
+const extensionBtn = document.getElementById('extensionBtn');
+const extensionBtnLabel = document.getElementById('extensionBtnLabel');
+const extensionModal = document.getElementById('extensionModal');
+const closeExtensionModal = document.getElementById('closeExtensionModal');
+const extensionModalDesc = document.getElementById('extensionModalDesc');
+const downloadExtensionBtn = document.getElementById('downloadExtensionBtn');
+const fallbackServerBtn = document.getElementById('fallbackServerBtn');
 const toastEl = document.getElementById('toast');
 
 let isLoading = false;
@@ -35,6 +42,12 @@ let currentTweet = null;
 let currentMedia = [];
 let mediaDownloads = [];
 let iosShortcutUrl = '';
+let extensionStoreUrl = '';
+let extReady = false;
+let extVersion = '';
+let pendingYouTubeUrl = '';
+let extReqSeq = 0;
+const extPending = new Map();
 let toastTimer = null;
 let renderGeneration = 0;
 
@@ -68,12 +81,26 @@ function init() {
     watchSystemTheme();
     initSpecularGlow();
     initShortcutConfig();
+    initExtensionBridge();
     renderHistory();
 
     pasteBtn.addEventListener('click', handlePaste);
     clearBtn.addEventListener('click', handleClear);
-    fetchBtn.addEventListener('click', handleFetch);
+    fetchBtn.addEventListener('click', () => handleFetch(false));
     themeToggle.addEventListener('click', toggleTheme);
+    extensionBtn.addEventListener('click', () => openExtensionModal(false));
+    closeExtensionModal.addEventListener('click', hideExtensionModal);
+    extensionModal.addEventListener('click', (e) => {
+        if (e.target === extensionModal) hideExtensionModal();
+    });
+    fallbackServerBtn.addEventListener('click', () => {
+        hideExtensionModal();
+        if (pendingYouTubeUrl) {
+            urlInput.value = pendingYouTubeUrl;
+            syncClearBtn();
+            handleFetch(true);
+        }
+    });
     copyRawTextBtn.addEventListener('click', handleCopyRawTweet);
     copyAllLinksBtn.addEventListener('click', handleCopyAllLinks);
     downloadAllBtn.addEventListener('click', handleDownloadAll);
@@ -90,12 +117,13 @@ function init() {
         if (event.key === 'Escape') {
             closeFormatMenus();
             hideShortcutModal();
+            hideExtensionModal();
         }
     });
 
     urlInput.addEventListener('input', syncClearBtn);
     urlInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') handleFetch();
+        if (e.key === 'Enter') handleFetch(false);
     });
 
     urlInput.focus();
@@ -155,10 +183,97 @@ async function initShortcutConfig() {
                 addShortcutBtn.href = iosShortcutUrl;
                 addShortcutBtn.target = '_blank';
             }
+            if (cfg.extension_store_url) {
+                extensionStoreUrl = cfg.extension_store_url;
+                downloadExtensionBtn.href = extensionStoreUrl;
+                downloadExtensionBtn.removeAttribute('download');
+                downloadExtensionBtn.target = '_blank';
+                downloadExtensionBtn.rel = 'noopener noreferrer';
+                downloadExtensionBtn.querySelector('.star-inner span').textContent = '前往商店一键安装扩展';
+            }
         }
     } catch {
         // 回退到本地引导弹窗
     }
+}
+
+function initExtensionBridge() {
+    function markReady(ver) {
+        if (extReady) return;
+        extReady = true;
+        extVersion = ver || '';
+        extensionBtn.classList.add('is-connected');
+        extensionBtnLabel.textContent = '本地代理已连接';
+        extensionBtn.title = `XVideo Helper ${extVersion ? 'v' + extVersion + ' ' : ''}已连接：100% 走本机系统代理`;
+    }
+
+    if (document.documentElement.getAttribute('data-xvideo-ext') === 'ready') {
+        markReady(document.documentElement.getAttribute('data-xvideo-ext-version') || '');
+    }
+
+    window.addEventListener('message', (event) => {
+        if (event.source !== window || event.origin !== window.location.origin) return;
+        const msg = event.data;
+        if (!msg || msg.source !== 'xvideo-ext') return;
+
+        if (msg.type === 'XVIDEO_EXT_READY') {
+            markReady(msg.version || '');
+            return;
+        }
+
+        if (msg.type === 'XVIDEO_EXT_PROGRESS') {
+            const entry = extPending.get(msg.requestId);
+            if (entry && entry.onProgress) {
+                entry.onProgress(msg);
+            }
+            return;
+        }
+
+        if (msg.type === 'XVIDEO_EXT_RESPONSE') {
+            const entry = extPending.get(msg.requestId);
+            if (!entry) return;
+            extPending.delete(msg.requestId);
+            clearTimeout(entry.timer);
+            if (msg.ok) {
+                entry.resolve(msg.data);
+            } else {
+                entry.reject(new Error(msg.error || '本地代理扩展执行失败'));
+            }
+        }
+    });
+
+    window.postMessage({ source: 'xvideo-page', type: 'XVIDEO_EXT_PING' }, window.location.origin);
+}
+
+function extRequest(type, payload, onProgress = null, timeoutMs = 180000) {
+    return new Promise((resolve, reject) => {
+        const requestId = `xv_${Date.now()}_${++extReqSeq}`;
+        const timer = setTimeout(() => {
+            extPending.delete(requestId);
+            reject(new Error('本地代理扩展响应超时，请刷新页面后重试'));
+        }, timeoutMs);
+        extPending.set(requestId, { resolve, reject, onProgress, timer });
+        window.postMessage(
+            { source: 'xvideo-page', type, requestId, ...payload },
+            window.location.origin
+        );
+    });
+}
+
+function openExtensionModal(fromYouTube = false) {
+    if (extReady && !fromYouTube) {
+        showToast(`XVideo 本地代理扩展${extVersion ? ' v' + extVersion : ''}已连接，当前 100% 走本机代理`);
+        return;
+    }
+    extensionModalDesc.textContent = fromYouTube
+        ? '检测到 YouTube 视频链接。请先安装并启用 XVideo 本地代理扩展，刷新本页后即可 100% 走您本机的系统代理直接解析下载。'
+        : '安装配套浏览器扩展后，YouTube 与 X 解析及下载将 100% 走您本机的系统代理流量，不经过服务器中转。';
+    fallbackServerBtn.style.display = fromYouTube ? 'inline-flex' : 'none';
+    extensionModal.style.display = 'flex';
+}
+
+function hideExtensionModal() {
+    extensionModal.style.display = 'none';
 }
 
 function handleShortcutClick(e) {
@@ -202,7 +317,7 @@ async function handlePaste() {
     }
 }
 
-async function handleFetch() {
+async function handleFetch(forceServer = false) {
     if (isLoading) return;
 
     const url = urlInput.value.trim();
@@ -216,6 +331,14 @@ async function handleFetch() {
         return;
     }
 
+    // 未安装扩展且用户输入 YouTube 链接时，弹出液态玻璃引导弹窗直接下载扩展
+    if (!extReady && platform === 'youtube' && !forceServer) {
+        pendingYouTubeUrl = url;
+        hideError();
+        openExtensionModal(true);
+        return;
+    }
+
     const controller = new AbortController();
     // 给后端留出返回错误详情的时间。该时限仅用于解析，不影响文件下载。
     const timer = setTimeout(() => controller.abort(), platform === 'youtube' ? 45_000 : 90_000);
@@ -224,14 +347,19 @@ async function handleFetch() {
     hideResult();
 
     try {
-        const response = await fetch(`/extract?url=${encodeURIComponent(url)}`, { signal: controller.signal });
-        const data = await response.json().catch(() => ({}));
+        let data;
+        if (extReady && !forceServer) {
+            data = await extRequest('XVIDEO_EXT_EXTRACT', { url, platform }, null, 45_000);
+        } else {
+            const response = await fetch(`/extract?url=${encodeURIComponent(url)}`, { signal: controller.signal });
+            data = await response.json().catch(() => ({}));
 
-        if (!response.ok) {
-            throw new Error(data.error || (response.status === 504 ? '解析超时，请稍后重试' : '解析失败'));
-        }
-        if (!data.success) {
-            throw new Error('未能提取到媒体内容');
+            if (!response.ok) {
+                throw new Error(data.error || (response.status === 504 ? '解析超时，请稍后重试' : '解析失败'));
+            }
+            if (!data.success) {
+                throw new Error('未能提取到媒体内容');
+            }
         }
 
         const histTitle = (data.tweet?.title || data.tweet?.raw_text || data.tweet?.author_name || '媒体记录').split('\n')[0];
@@ -733,6 +861,39 @@ function createMediaTile(item, gen) {
         );
     }
 
+    async function startExtensionDownload() {
+        const targetUrl = isYouTube ? (selectedFormat?.direct_url || item.direct_url) : (item.direct_url || item.url);
+        const audioUrl = isYouTube ? (selectedFormat?.audio_url || '') : '';
+        const ext = isYouTube ? (selectedFormat?.ext || 'mp4') : (item.ext || 'mp4');
+        const baseTitle = isYouTube
+            ? (currentTweet?.title || currentTweet?.author_name || 'youtube_video')
+            : `${currentTweet?.author_handle || 'xvideo'}_${item.index + 1}`;
+        const safeBase = String(baseTitle).replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 56) || 'xvideo';
+        const filename = `${safeBase}.${ext}`;
+
+        setTileStatus('loading', '本机代理连接中...', null);
+        const res = await extRequest(
+            'XVIDEO_EXT_DOWNLOAD',
+            { url: targetUrl, audioUrl, filename },
+            (prog) => {
+                if (gen !== renderGeneration) return;
+                const pct = Math.max(0, Math.min(99, Number(prog.percent || 0)));
+                const spd = prog.speed ? ` · ${prog.speed}` : '';
+                if (prog.phase === 'downloading_video') {
+                    setTileStatus('loading', `拉取视频 ${Math.round(pct)}%${spd}`, (pct / 100) * 0.84);
+                } else if (prog.phase === 'downloading_audio') {
+                    setTileStatus('loading', `拉取音频 ${Math.round(pct)}%`, 0.84 + (pct / 100) * 0.14);
+                } else if (prog.phase === 'merging') {
+                    setTileStatus('loading', '无损合轨中...', null);
+                } else if (prog.phase === 'downloading') {
+                    setTileStatus('loading', `下载中 ${Math.round(pct)}%${spd}`, pct > 0 ? pct / 100 : null);
+                }
+            },
+            600_000
+        );
+        return res?.filename || filename;
+    }
+
     async function startDownload() {
         if (downloading) return false;
         downloading = true;
@@ -741,7 +902,9 @@ function createMediaTile(item, gen) {
 
         try {
             let filename;
-            if (isYouTube) {
+            if (extReady && item.via_extension) {
+                filename = await startExtensionDownload();
+            } else if (isYouTube) {
                 filename = await startYouTubeProxyDownload();
             } else {
                 setTileStatus('loading', '连接中...', null);

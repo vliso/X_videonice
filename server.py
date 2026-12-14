@@ -7,6 +7,7 @@ X / YouTube 视频与全媒体下载服务
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import os
 import plistlib
@@ -14,6 +15,7 @@ import re
 import tempfile
 import time
 import uuid
+import zipfile
 from collections import defaultdict, deque
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
@@ -27,8 +29,9 @@ from handlers.link_handler import LinkHandler
 from handlers.youtube_handler import YouTubeHandler
 from utils.validators import detect_platform, is_youtube_url
 
-# 静态文件目录
+# 静态文件与配套浏览器扩展目录
 STATIC_DIR = Path(__file__).parent / 'static'
+EXTENSION_DIR = Path(__file__).parent / 'extension'
 
 # 仅允许代理的官方媒体与缩略图域名（防 SSRF）
 TWITTER_MEDIA_HOSTS = {
@@ -431,7 +434,32 @@ class VideoAPI:
         """前端公开配置（不含任何敏感密钥）"""
         return web.json_response({
             'ios_shortcut_url': (self.config.ios_shortcut_url or '').strip(),
+            'extension_store_url': (self.config.extension_store_url or '').strip(),
         })
+
+    async def extension_zip(self, request: Request) -> Response:
+        """动态打包并返回配套 MV3 浏览器扩展（xvideo-helper.zip）"""
+        if not EXTENSION_DIR.is_dir():
+            return web.Response(text='扩展目录未找到', status=404)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, mode='w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for file_path in sorted(EXTENSION_DIR.rglob('*')):
+                if not file_path.is_file() or file_path.name == '.DS_Store':
+                    continue
+                rel = file_path.relative_to(EXTENSION_DIR).as_posix()
+                info = zipfile.ZipInfo(f'xvideo-helper/{rel}', date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(info, file_path.read_bytes())
+
+        return web.Response(
+            body=buf.getvalue(),
+            headers={
+                'Content-Type': 'application/zip',
+                'Content-Disposition': 'attachment; filename="xvideo-helper.zip"',
+                'Cache-Control': 'no-cache',
+            },
+        )
 
     async def shortcut_file(self, request: Request) -> Response:
         """动态生成预填当前服务地址的 Apple 快捷指令 (.shortcut) 模板文件"""
@@ -712,6 +740,7 @@ def create_app(config: Config | None = None) -> web.Application:
     app.router.add_get('/media-proxy', api.media_proxy)
     app.router.add_get('/api/config', api.public_config)
     app.router.add_get('/shortcut', api.shortcut_file)
+    app.router.add_get('/extension/xvideo-helper.zip', api.extension_zip)
     app.router.add_static('/static', path=str(STATIC_DIR), name='static')
 
     return app

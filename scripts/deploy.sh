@@ -19,7 +19,7 @@ ssh "$server" "docker compose version && sudo mkdir -p '$remote_dir' && sudo cho
 # 只同步运行文件和部署配置，保留远端其他文件。
 rsync -av --exclude '__pycache__' --exclude '.DS_Store' --exclude '*.pyc' \
     .dockerignore .env Dockerfile docker-compose.yml requirements.txt nginx.conf \
-    server.py bot.py config.py handlers utils static "$server:$remote_dir/"
+    server.py bot.py config.py handlers utils static extension "$server:$remote_dir/"
 ssh "$server" "cd '$remote_dir' && docker compose up -d --build && docker compose ps"
 
 echo "远端目录为 $server:$remote_dir"

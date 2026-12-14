@@ -51,6 +51,7 @@ py -3.12 -m venv .venv
 | 出站代理 | `PROXY_URL` 供解析、封面和下载请求共用。留空时查找环境变量或系统静态代理。容器中的回环地址指向容器自身。 |
 | 可选凭证 | X 使用 `TWITTER_COOKIE`。YouTube 相关字段为 `YOUTUBE_COOKIE_FILE`、`YOUTUBE_COOKIE` 和 `YOUTUBE_COOKIES_FROM_BROWSER`。请勿提交凭证、发布含凭证的日志或向不可信用户开放已配置凭证的服务。 |
 | Apple 快捷指令 | `IOS_SHORTCUT_URL` 会公开给网页。留空时显示手动设置引导。 |
+| 浏览器扩展 | `EXTENSION_STORE_URL` 为可选商店链接。留空时点击网页按钮直接下载内置 `xvideo-helper.zip`，启用后 X 与 YouTube 解析和下载均走用户本机系统代理。 |
 | Telegram | `BOT_TOKEN` 和 `ALLOWED_USER_IDS` 仅启动 Bot 时必需。用户 ID 以英文逗号分隔，空白名单不允许启动。 |
 
 ## YouTube 解析和下载排查
@@ -86,8 +87,9 @@ python scripts/download_x_video.py 'https://x.com/user/status/123456789' -o ./do
 | `GET /api/ytb/status/{task_id}` | 查询 `status`、`phase`、`percent`、`speed`、字节数和 `error` 等。 |
 | `GET /api/ytb/file/{task_id}` | 领取已完成的文件，尚未完成返回 409，找不到任务或文件返回 404。 |
 | `GET /media-proxy` | 传入 `url`，代理允许域名中的图片或封面，单个响应上限 15 MiB。 |
-| `GET /api/config` | 返回公开的 `ios_shortcut_url`。 |
+| `GET /api/config` | 返回公开的 `ios_shortcut_url` 与 `extension_store_url`。 |
 | `GET /shortcut` | 返回预填服务下载地址的 `XVideo.shortcut` 模板。 |
+| `GET /extension/xvideo-helper.zip` | 动态打包并下载配套 MV3 本地代理浏览器扩展。 |
 | `GET /health` | 返回 `{"status":"ok"}`，仅表示 HTTP 服务可响应。 |
 
 ### 解析与下载

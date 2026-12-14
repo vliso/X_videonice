@@ -28,6 +28,7 @@ COPY --link --chown=appuser:appuser server.py config.py bot.py ./
 COPY --link --chown=appuser:appuser handlers/ handlers/
 COPY --link --chown=appuser:appuser utils/ utils/
 COPY --link --chown=appuser:appuser static/ static/
+COPY --link --chown=appuser:appuser extension/ extension/
 
 # 切换到非 root 用户
 USER appuser

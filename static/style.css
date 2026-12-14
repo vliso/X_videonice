@@ -507,6 +507,67 @@ body {
     letter-spacing: -0.02em;
 }
 
+.dock-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ext-status-pill {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--glass-border);
+    background: var(--inset-bg);
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 550;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    transition: transform 0.2s var(--ease-spring), border-color 0.2s ease, color 0.2s ease;
+}
+
+.ext-status-pill:hover {
+    transform: translateY(-1px);
+    border-color: var(--glass-border-hover);
+    color: var(--text-primary);
+}
+
+.ext-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--electric-deep);
+    opacity: 0.7;
+    flex-shrink: 0;
+}
+
+.ext-status-pill.is-connected {
+    color: var(--text-primary);
+}
+
+.ext-status-pill.is-connected .ext-status-dot {
+    background: var(--success-color);
+    opacity: 1;
+    box-shadow: 0 0 8px var(--success-color);
+}
+
+.modal-steps {
+    margin-bottom: 16px;
+}
+
+.modal-steps code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--inset-bg);
+    border: 1px solid var(--glass-border);
+}
+
 .icon-pill-btn {
     width: 34px;
     height: 34px;
