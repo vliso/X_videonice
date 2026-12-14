@@ -6,6 +6,16 @@ XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页
 - **YouTube** 可提取标题、简介摘要和可用格式。网页支持选择视频画质或音频格式。实际选项取决于来源和 FFmpeg，格式不可用时可能回退。
 - **Apple 快捷指令** 可直接请求下载接口，设置方法见 [快捷指令指南](ios_shortcut.md)。
 
+## 快速部署（Docker 一行命令）
+
+服务器或本机安装 Docker 后，无需克隆源码或现场构建，直接拉取 GHCR 预构建多架构镜像（`amd64` / `arm64`）即可运行：
+
+```bash
+docker run -d --name xvideo --restart unless-stopped -p 58080:8080 ghcr.io/vliso/x_videonice:latest
+```
+
+Compose 一键升级、私有镜像登录与 Nginx 反向代理配置见 [部署指南](DEPLOY.md)。
+
 ## 本地运行
 
 在当前仓库根目录执行。项目使用 Python 3.11 及以上版本，推荐与 [Dockerfile](Dockerfile) 一致的 Python 3.12。YouTube 解析请准备 Node.js 24 或受 yt-dlp 支持的 Deno，并确保运行服务时可从 PATH 找到。容器部署见 [部署指南](DEPLOY.md)。

@@ -1,11 +1,13 @@
 services:
   api:
+    image: ${XVIDEO_IMAGE:-ghcr.io/vliso/x_videonice:latest}
     build: .
     restart: unless-stopped
     ports:
       - "58080:8080"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - TZ=Asia/Shanghai
     logging:

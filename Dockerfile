@@ -1,31 +1,33 @@
 FROM node:24-bookworm-slim AS node
 FROM python:3.12-slim-bookworm
 
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
+ARG VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/vliso/X_videonice" \
+      org.opencontainers.image.version="${VERSION}"
 
 WORKDIR /app
 
-# 安装系统依赖（yt-dlp 可能需要 ffmpeg）
+# 安装系统依赖（yt-dlp 音视频合并需要 ffmpeg）
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libstdc++6 \
     ffmpeg \
     curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 1000 appuser \
+    && chown -R appuser:appuser /app
 
-# 创建非 root 用户
-RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# --link 独立层复制 Node.js，应用代码更新时客户端无需重复下载 Node 层
+COPY --link --from=node /usr/local/bin/node /usr/local/bin/node
 
-# 复制依赖文件
+# 复制并安装 Python 依赖（与代码分层缓存）
 COPY requirements.txt .
-
-# 安装 Python 依赖
 RUN pip install --no-cache-dir -r requirements.txt
 
-# .dockerignore 限制构建上下文，运行时配置由 Compose 注入。
-COPY --chown=appuser:appuser server.py config.py bot.py ./
-COPY --chown=appuser:appuser handlers/ handlers/
-COPY --chown=appuser:appuser utils/ utils/
-COPY --chown=appuser:appuser static/ static/
+# .dockerignore 限制构建上下文，运行时配置通过环境变量或 .env 注入
+COPY --link --chown=appuser:appuser server.py config.py bot.py ./
+COPY --link --chown=appuser:appuser handlers/ handlers/
+COPY --link --chown=appuser:appuser utils/ utils/
+COPY --link --chown=appuser:appuser static/ static/
 
 # 切换到非 root 用户
 USER appuser

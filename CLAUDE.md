@@ -8,7 +8,7 @@
 - [config.py](config.py) 定义配置及默认值，新增字段时同步更新 [.env.example](.env.example)。真实 `.env` 仅供本地使用。
 - [链接校验](utils/validators.py) 与 [网页输入校验](static/app.js) 应接受相同的平台链接。解析和下载分别见 [X 处理器](handlers/link_handler.py) 与 [YouTube 处理器](handlers/youtube_handler.py)。
 - [Bot](bot.py) 通过 [消息处理器](handlers/message_handler.py) 和 [文本格式化](utils/formatter.py) 发送结果。[命令行工具](scripts/download_x_video.py) 只处理 X 视频。
-- 文件或部署端口变动时检查 [Dockerfile](Dockerfile)、[构建上下文](.dockerignore)、[Compose](docker-compose.yml)、[Nginx](nginx.conf) 和 [远程部署脚本](scripts/deploy.sh)。
+- 文件或部署端口变动时检查 [Dockerfile](Dockerfile)、[构建上下文](.dockerignore)、[Compose](docker-compose.yml)、[Docker 工作流](.github/workflows/docker.yml)、[Nginx](nginx.conf) 和 [远程部署脚本](scripts/deploy.sh)。
 
 ## 本地验证
 

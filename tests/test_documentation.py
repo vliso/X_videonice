@@ -49,3 +49,7 @@ def test_deployment_examples_match_compose_port():
     assert set(re.findall(r'proxy_pass http://127\.0\.0\.1:(\d+)', nginx)) == {host_port}
     for name in ('DEPLOY.md', 'scripts/deploy.sh'):
         assert f'http://127.0.0.1:{host_port}/health' in (ROOT / name).read_text(encoding='utf-8')
+    assert 'ghcr.io/vliso/x_videonice:latest' in compose
+    workflow = (ROOT / '.github/workflows/docker.yml').read_text(encoding='utf-8')
+    assert f':{container_port}' in workflow
+    assert '/health' in workflow
