@@ -1,92 +1,72 @@
-# tests/test_formatter.py
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
-from utils.formatter import format_success_message, format_error_message
-from handlers.link_handler import VideoInfo
+
+from config import Config
+from handlers.message_handler import MessageHandler
+from utils.formatter import format_media_message
 
 
-def test_format_success_message():
-    """测试成功消息格式化"""
-    video = VideoInfo(
-        url="https://video.twimg.com/test.mp4",
-        title="Test Video Title",
-        duration=120,
-        width=1920,
-        height=1080,
-    )
-
-    message = format_success_message(video)
-
-    assert "Test Video Title" in message
-    assert "https://video.twimg.com/test.mp4" in message
-    assert "2:00" in message or "120" in message
-    assert "1920x1080" in message
-
-
-def test_format_success_message_zero_duration():
-    """测试0时长的消息格式化"""
-    video = VideoInfo(
-        url="https://video.twimg.com/test.mp4",
-        title="Test",
-        duration=0,
-        width=1920,
-        height=1080,
-    )
-    message = format_success_message(video)
-    assert "0:00" in message
+def test_mixed_media_message():
+    content = {
+        'tweet': {'author_name': '作者', 'author_handle': 'user', 'raw_text': '第一行\n\n#标签'},
+        'media': [
+            {'index': 0, 'kind': 'video', 'width': 1920, 'height': 1080, 'url': 'https://example.org/a.mp4'},
+            {'index': 1, 'kind': 'gif', 'url': 'https://example.org/b.mp4'},
+            {'index': 2, 'kind': 'photo', 'url': 'https://example.org/c.jpg'},
+        ],
+    }
+    message = format_media_message(content)
+    assert '作者 (@user)' in message
+    assert '第一行\n\n#标签' in message
+    assert '1. 🎬 视频 (1920x1080)' in message
+    assert '2. 🎞️ 实况动图' in message
+    assert '3. 🖼️ 原图' in message
+    assert all(item['url'] in message for item in content['media'])
 
 
-def test_format_success_message_zero_resolution():
-    """测试0分辨率的消息格式化"""
-    video = VideoInfo(
-        url="https://video.twimg.com/test.mp4",
-        title="Test",
-        duration=60,
-        width=0,
-        height=0,
-    )
-    message = format_success_message(video)
-    assert "未知" in message
+def test_text_only_message():
+    assert format_media_message({'tweet': {'raw_text': '正文'}}) == '正文'
 
 
-def test_format_success_message_markdown_escape():
-    """测试Markdown特殊字符转义"""
-    video = VideoInfo(
-        url="https://video.twimg.com/test.mp4",
-        title="Test [Video] With *Special* _Characters_",
-        duration=60,
-        width=1920,
-        height=1080,
-    )
-    message = format_success_message(video)
-    # 确保特殊字符被转义
-    assert "\\[" in message
-    assert "\\*" in message
-    assert "\\_" in message
+def test_missing_content_message():
+    assert '未找到' in format_media_message({'type': 'unknown', 'tweet': None})
 
 
-def test_format_error_message_no_video():
-    """测试无视频错误消息"""
-    message = format_error_message("no_video")
-
-    assert "视频" in message or "video" in message.lower()
+def test_message_length_bound():
+    media = [{'index': 0, 'kind': 'video', 'url': 'x' * 4100}]
+    assert len(format_media_message({'media': media})) == 4000
 
 
-def test_format_error_message_parse_failed():
-    """测试解析失败错误消息"""
-    message = format_error_message("parse_failed")
-
-    assert "解析" in message or "失败" in message or "error" in message.lower()
-
-
-def test_format_error_message_invalid_url():
-    """测试无效链接错误消息"""
-    message = format_error_message("invalid_url")
-
-    assert "链接" in message or "url" in message.lower()
+@pytest.mark.asyncio
+@pytest.mark.parametrize('command', ['start_command', 'help_command'])
+async def test_commands_describe_both_platforms(command):
+    handler = MessageHandler(Config(allowed_user_ids='1'))
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=AsyncMock())
+    await getattr(handler, command)(update, None)
+    text = update.message.reply_text.await_args.args[0]
+    assert 'YouTube' in text and 'X' in text
 
 
-def test_format_error_message_unknown():
-    """测试未知错误消息"""
-    message = format_error_message("unknown_error")
+@pytest.mark.asyncio
+async def test_invalid_message_describes_both_platforms():
+    handler = MessageHandler(Config(allowed_user_ids='1'))
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=AsyncMock(text='invalid'))
+    await handler.handle_message(update, None)
+    text = update.message.reply_text.await_args.args[0]
+    assert 'YouTube' in text and 'X' in text
 
-    assert "未知错误" in message or "unknown" in message.lower()
+
+@pytest.mark.asyncio
+async def test_youtube_message_returns_watch_page():
+    url = 'https://youtu.be/dQw4w9WgXcQ'
+    handler = MessageHandler(Config(allowed_user_ids='1'))
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=AsyncMock(text=url))
+    handler.ytb_handler.extract_youtube_info = AsyncMock(return_value={
+        'tweet': {'raw_text': '标题'}, 'media': [{'index': 0, 'kind': 'video', 'url': url}],
+    })
+    await handler.handle_message(update, None)
+    handler.ytb_handler.extract_youtube_info.assert_awaited_once_with(url)
+    reply = update.message.reply_text.await_args.args[0]
+    assert '标题' in reply and url in reply

@@ -1,4 +1,3 @@
-# tests/test_server.py
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from unittest.mock import AsyncMock, patch
@@ -98,7 +97,7 @@ async def test_health_and_extract_endpoints():
             assert data["media"][2]["kind"] == "photo"
             assert data["video"]["url"] == "https://video.twimg.com/demo.mp4"
 
-        # /media-proxy 拒绝非 Twitter 域名（SSRF 防护）
+        # /media-proxy 只接受允许的媒体域名
         bad_proxy = await client.get("/media-proxy?url=https://example.com/evil.jpg")
         assert bad_proxy.status == 403
 
@@ -135,3 +134,32 @@ async def test_rate_limit_enforced():
         assert r1.status == 400
         assert r2.status == 400
         assert r3.status == 429
+
+
+@pytest.mark.asyncio
+async def test_hls_fallback_streams_actual_file_and_cleans_up():
+    from server import VIDEO_API_KEY
+
+    app = create_app(Config())
+    api = app[VIDEO_API_KEY]
+    content = {
+        'type': 'video',
+        'tweet': {'raw_text': 'sample'},
+        'media': [{'index': 0, 'source_index': 2, 'kind': 'video', 'url': 'https://video.twimg.com/x.m3u8'}],
+    }
+    api.handler.extract_full_tweet = AsyncMock(return_value=content)
+
+    async def fake_download(url, output, *, index):
+        path = output.with_suffix('.webm')
+        path.write_bytes(b'video-data')
+        return path
+
+    api.handler.download_video = AsyncMock(side_effect=fake_download)
+    async with TestClient(TestServer(app)) as client:
+        response = await client.get('/download', params={'url': 'https://x.com/user/status/123'})
+        assert await response.read() == b'video-data'
+        assert response.headers['Content-Type'] == 'video/webm'
+        assert 'sample.webm' in response.headers['Content-Disposition']
+        call = api.handler.download_video.await_args
+        assert call.kwargs['index'] == 2
+        assert not call.args[1].parent.exists()

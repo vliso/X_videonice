@@ -1,4 +1,3 @@
-# bot.py
 import logging
 import sys
 from telegram import Update
@@ -6,18 +5,6 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters
 from telegram.error import TelegramError
 from config import Config
 from handlers.message_handler import MessageHandler as MsgHandler
-
-
-def setup_logging(log_level: str) -> None:
-    """配置日志系统。
-
-    Args:
-        log_level: 日志级别字符串，如 'INFO', 'DEBUG'
-    """
-    logging.basicConfig(
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        level=getattr(logging, log_level.upper()),
-    )
 
 
 def main():
@@ -31,15 +18,15 @@ def main():
         sys.exit(1)
 
     # 验证白名单
-    allowed_ids = config.get_allowed_user_ids()
-    if not allowed_ids:
+    if not config.get_allowed_user_ids():
         print("错误: 请设置 ALLOWED_USER_IDS 环境变量")
-        print("获取方式: 发送消息给 @userinfobot 或 @getmyid_bot")
         sys.exit(1)
-    print(f"白名单用户: {allowed_ids}")
 
     # 配置日志
-    setup_logging(config.log_level)
+    logging.basicConfig(
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        level=config.log_level,
+    )
 
     # 创建应用
     try:

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
-X 视频与媒体下载网站
+X / YouTube 视频与全媒体下载服务
 
-提供 Web 界面、全量推文解析、媒体封面代理和流式下载 API 服务
+提供液态玻璃 Web 界面、推文与 YouTube 多画质解析、媒体封面安全代理和本地代理流式下载 API 服务
 """
+from __future__ import annotations
+
 import argparse
-import asyncio
 import logging
 import os
 import plistlib
-import shutil
+import re
 import tempfile
 import time
 import uuid
 from collections import defaultdict, deque
 from pathlib import Path
-from urllib.parse import quote, urlparse
-from urllib.request import getproxies
+from urllib.parse import quote, urljoin, urlparse
 
 import aiohttp
 from aiohttp import web
@@ -24,32 +24,82 @@ from aiohttp.web import Request, Response
 
 from config import Config
 from handlers.link_handler import LinkHandler
-from utils.validators import is_x_video_url
+from handlers.youtube_handler import YouTubeHandler
+from utils.validators import detect_platform, is_youtube_url
 
 # 静态文件目录
 STATIC_DIR = Path(__file__).parent / 'static'
 
-# 仅允许代理的 Twitter/X 官方媒体域名（防 SSRF）
-ALLOWED_MEDIA_HOSTS = {
+# 仅允许代理的官方媒体与缩略图域名（防 SSRF）
+TWITTER_MEDIA_HOSTS = {
     'pbs.twimg.com',
     'video.twimg.com',
     'abs.twimg.com',
     'ton.twimg.com',
 }
 
+YOUTUBE_MEDIA_HOSTS = {
+    'i.ytimg.com',
+    'i9.ytimg.com',
+    'img.youtube.com',
+    'yt3.ggpht.com',
+    'yt3.googleusercontent.com',
+}
+
+ALLOWED_MEDIA_HOSTS = TWITTER_MEDIA_HOSTS | YOUTUBE_MEDIA_HOSTS
+
 # 单张代理图片/封面体积上限（防内存 DoS）
 MAX_PROXY_BYTES = 15 * 1024 * 1024
 
-# 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+_TASK_ID_RE = re.compile(r'^[a-f0-9]{32}$')
+
+HTTP_SESSION_KEY = web.AppKey('http_session', aiohttp.ClientSession)
+VIDEO_API_KEY = web.AppKey('video_api', object)
+
+USER_AGENT = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 )
 logger = logging.getLogger(__name__)
 
 
+def _build_content_disposition(title: str, ext: str, fallback: str = 'xvideo', suffix: str = '') -> str:
+    """构建兼容全浏览器的 ASCII + RFC 5987 UTF-8 下载文件名头"""
+    first_line = (title or fallback).splitlines()[0].strip()
+    safe_title = ''.join(c for c in first_line if c.isalnum() or c in (' ', '-', '_')).strip()
+    utf8_filename = f"{(safe_title[:48] or fallback)}{suffix}.{ext}"
+    ascii_title = ''.join(c for c in safe_title if c.isascii()).strip()
+    ascii_filename = f"{(ascii_title[:48] or fallback)}{suffix}.{ext}"
+    return f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{quote(utf8_filename)}'
+
+
+async def _stream_file(request: Request, path: Path, disposition: str, content_type: str) -> web.StreamResponse:
+    """在调用方清理临时目录之前完成回传。"""
+    response = web.StreamResponse(headers={
+        'Content-Disposition': disposition,
+        'Content-Type': content_type,
+        'Content-Length': str(path.stat().st_size),
+    })
+    await response.prepare(request)
+    with path.open('rb') as file:
+        while chunk := file.read(65536):
+            await response.write(chunk)
+    await response.write_eof()
+    return response
+
+
+async def _stream_youtube_file(request: Request, task: dict) -> web.StreamResponse:
+    path = Path(task['filepath'])
+    disposition = _build_content_disposition(
+        title=task.get('title') or 'youtube_video',
+        ext=task.get('ext') or path.suffix.lstrip('.') or 'mp4',
+        fallback='youtube_video',
+    )
+    return await _stream_file(request, path, disposition, task.get('content_type') or 'video/mp4')
+
+
 class VideoAPI:
-    """视频与媒体解析 API"""
+    """视频与媒体解析 API（支持 X/Twitter 与 YouTube）"""
 
     CACHE_TTL_SECONDS = 180
     CACHE_MAX_SIZE = 128
@@ -57,62 +107,84 @@ class VideoAPI:
     def __init__(self, config: Config | None = None):
         self.config = config or Config()
         self.handler = LinkHandler(self.config)
+        self.ytb_handler = YouTubeHandler(self.config)
         self._extract_cache: dict[str, tuple[float, dict]] = {}
 
-    async def _extract_cached(self, url: str, session: aiohttp.ClientSession | None = None) -> dict:
-        """带短 TTL 缓存的全量推文解析，避免 /extract 后立即 /download 重复请求 X API"""
-        now = time.monotonic()
+    def _cached_content(self, url: str) -> dict | None:
         cached = self._extract_cache.get(url)
-        if cached and now - cached[0] < self.CACHE_TTL_SECONDS:
+        if cached and time.monotonic() - cached[0] < self.CACHE_TTL_SECONDS:
             return cached[1]
+        self._extract_cache.pop(url, None)
+        return None
 
-        content = await self.handler.extract_full_tweet(url, session=session)
+    async def _extract_cached(self, url: str, platform: str, session: aiohttp.ClientSession) -> dict:
+        """在解析和下载之间复用短期缓存。"""
+        cached = self._cached_content(url)
+        if cached is not None:
+            return cached
+
+        if platform == 'youtube':
+            content = await self.ytb_handler.extract_youtube_info(url)
+        else:
+            content = await self.handler.extract_full_tweet(url, session=session)
+
         if content.get('type') != 'unknown':
             if len(self._extract_cache) >= self.CACHE_MAX_SIZE:
                 oldest_key = min(self._extract_cache, key=lambda k: self._extract_cache[k][0])
                 self._extract_cache.pop(oldest_key, None)
-            self._extract_cache[url] = (now, content)
+            self._extract_cache[url] = (time.monotonic(), content)
         return content
 
     @staticmethod
-    def _select_best_video_format(formats: list[dict]) -> dict | None:
-        return LinkHandler.select_best_video_format(formats)
-
-    @staticmethod
-    def _get_system_proxy(target_url: str) -> str | None:
-        """获取环境变量或 Windows 系统代理"""
-        proxies = getproxies()
-        if not proxies:
-            return None
-        scheme = 'https' if target_url.startswith('https://') else 'http'
-        proxy = proxies.get(scheme) or proxies.get('http') or proxies.get('all')
-        if proxy and '://' not in proxy:
-            proxy = f'http://{proxy}'
-        return proxy
-
-    @staticmethod
     def _proxify_media(url: str) -> str:
-        """将 Twitter 封面/头像包装为本地代理地址，保证浏览器稳定加载"""
+        """将 Twitter / YouTube 封面或头像包装为本地白名单代理地址，保证浏览器稳定加载"""
         if not url:
             return ''
         return f'/media-proxy?url={quote(url, safe="")}'
 
     async def parse(self, request: Request) -> Response:
-        """解析视频 API（POST /parse）"""
+        """解析视频 API（POST /parse，兼容 X 与 YouTube）"""
         try:
             data = await request.json()
-            url = data.get('url', '')
+            url = (data.get('url') or '').strip()
 
             if not url:
                 return web.json_response({'error': '缺少 url 参数'}, status=400)
 
-            logger.info(f"解析请求: {url}")
+            platform = detect_platform(url)
+            if not platform:
+                return web.json_response({'error': '不支持的链接格式，请输入 X/Twitter 或 YouTube 链接'}, status=400)
+
+            logger.info(f"解析请求 [{platform}]: {url}")
+            if platform == 'youtube':
+                content = await self._extract_cached(url, platform, request.app[HTTP_SESSION_KEY])
+                media_list = content.get('media') or []
+                if content.get('type') == 'unknown' or not media_list:
+                    return web.json_response({'error': content.get('error') or '未找到视频'},
+                                             status=content.get('http_status', 404))
+                first = media_list[0]
+                tweet = content.get('tweet') or {}
+                return web.json_response({
+                    'success': True,
+                    'platform': 'youtube',
+                    'data': {
+                        'title': tweet.get('title') or tweet.get('raw_text') or 'YouTube 视频',
+                        'duration': first.get('duration', 0),
+                        'width': first.get('width', 0),
+                        'height': first.get('height', 0),
+                        'url': first.get('url', url),
+                        'original_url': url,
+                        'formats': content.get('formats') or [],
+                    }
+                })
+
             video_info = await self.handler.parse_x_video(url)
             if not video_info:
                 return web.json_response({'error': '未找到视频'}, status=404)
 
             return web.json_response({
                 'success': True,
+                'platform': 'x',
                 'data': {
                     'title': video_info.title,
                     'duration': video_info.duration,
@@ -128,23 +200,26 @@ class VideoAPI:
             return web.json_response({'error': '服务端解析失败，请稍后重试'}, status=500)
 
     async def extract(self, request: Request) -> Response:
-        """全量提取推文 API（支持多视频、实况动图、高清多图与推文原格式正文）
+        """统一全量提取 API（支持 X/Twitter 全媒体推文与 YouTube 多画质视频）
 
-        GET /extract?url=https://x.com/user/status/123456
+        GET /extract?url=...
         """
         try:
             url = request.query.get('url', '').strip()
             if not url:
                 return web.json_response({'error': '缺少 url 参数'}, status=400)
 
-            if not is_x_video_url(url):
-                return web.json_response({'error': '无效的 X/Twitter 推文链接'}, status=400)
+            platform = detect_platform(url)
+            if not platform:
+                return web.json_response({'error': '请输入有效的 X/Twitter 推文或 YouTube 视频链接'}, status=400)
 
-            logger.info(f"提取请求: {url}")
-            content = await self._extract_cached(url, session=request.app.get('http_session'))
+            logger.info(f"提取请求 [{platform}]: {url}")
+            content = await self._extract_cached(url, platform, request.app[HTTP_SESSION_KEY])
 
             if content.get('type') == 'unknown':
-                return web.json_response({'error': '未找到推文或媒体内容'}, status=404)
+                default_err = '未找到 YouTube 视频内容' if platform == 'youtube' else '未找到推文或媒体内容'
+                return web.json_response({'error': content.get('error') or default_err},
+                                         status=content.get('http_status', 404))
 
             tweet = content.get('tweet') or {}
             raw_media = content.get('media') or []
@@ -153,9 +228,10 @@ class VideoAPI:
             media_payload = []
             for item in raw_media:
                 thumb = item.get('thumbnail') or (item.get('url') if item.get('kind') == 'photo' else '')
-                media_payload.append({
+                entry = {
                     'index': item['index'],
                     'kind': item['kind'],  # video | gif | photo
+                    'platform': platform,
                     'url': item.get('url', ''),
                     'thumbnail': self._proxify_media(thumb),
                     'download_url': f'/download?url={encoded_original}&index={item["index"]}',
@@ -163,7 +239,12 @@ class VideoAPI:
                     'height': item.get('height', 0),
                     'duration': item.get('duration', 0),
                     'ext': item.get('ext', 'mp4' if item['kind'] != 'photo' else 'jpg'),
-                })
+                }
+                if item.get('filesize'):
+                    entry['filesize'] = item['filesize']
+                if item.get('formats'):
+                    entry['formats'] = item['formats']
+                media_payload.append(entry)
 
             tweet_payload = {
                 'id': tweet.get('id', ''),
@@ -174,20 +255,27 @@ class VideoAPI:
                 'raw_text': tweet.get('raw_text', ''),
                 'original_url': url,
             }
+            if tweet.get('title'):
+                tweet_payload['title'] = tweet['title']
+            if tweet.get('view_count'):
+                tweet_payload['view_count'] = tweet['view_count']
 
             result = {
                 'success': True,
+                'platform': platform,
                 'type': content['type'],  # video | photos | mixed | text
                 'original_url': url,
                 'tweet': tweet_payload,
                 'media': media_payload,
             }
+            if platform == 'youtube':
+                result['formats'] = content.get('formats') or []
 
             # 向后兼容旧版 video / photos 字段（保障 iOS 快捷指令等老客户端不破坏）
             first_video = next((m for m in media_payload if m['kind'] in ('video', 'gif')), None)
             if first_video:
                 result['video'] = {
-                    'title': tweet_payload['raw_text'] or tweet_payload['author_name'] or 'X 视频',
+                    'title': tweet_payload.get('title') or tweet_payload['raw_text'] or tweet_payload['author_name'] or '媒体视频',
                     'uploader': tweet_payload['author_handle'] or tweet_payload['author_name'],
                     'thumbnail': first_video['thumbnail'],
                     'url': first_video['url'],
@@ -214,45 +302,122 @@ class VideoAPI:
             logger.error(f"提取失败: {e}", exc_info=True)
             return web.json_response({'error': '服务端提取失败，请稍后重试'}, status=500)
 
+    async def _start_youtube_task(self, url: str, format_id: str):
+        cached = self._cached_content(url) or {}
+        selector = next((
+            fmt.get('format_selector') for fmt in cached.get('formats') or []
+            if fmt.get('id') == format_id
+        ), None)
+        return await self.ytb_handler.start_download_task(
+            url=url, format_key=format_id, format_selector=selector,
+        )
+
+    async def ytb_start_download(self, request: Request) -> Response:
+        """启动 YouTube 指定画质/音频的本地代理下载任务（POST /api/ytb/download）"""
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({'error': '无效的 JSON 请求体'}, status=400)
+
+        url = (data.get('url') or '').strip()
+        format_id = (data.get('format_id') or 'best').strip()
+        if not url or not is_youtube_url(url):
+            return web.json_response({'error': '请输入有效的 YouTube 视频链接'}, status=400)
+
+        task_id, future = await self._start_youtube_task(url, format_id)
+        # 异步调用方通过状态接口获取失败原因。读取异常以避免重复的事件循环告警。
+        future.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        return web.json_response({'success': True, 'task_id': task_id})
+
+    async def ytb_task_status(self, request: Request) -> Response:
+        """查询 YouTube 本地代理下载进度（GET /api/ytb/status/{task_id}）"""
+        task_id = request.match_info.get('task_id', '').strip()
+        if not _TASK_ID_RE.match(task_id):
+            return web.json_response({'error': '无效的任务 ID'}, status=400)
+
+        status = self.ytb_handler.get_task_status(task_id)
+        if not status:
+            return web.json_response({'error': '任务不存在或已过期'}, status=404)
+        return web.json_response(status)
+
+    async def ytb_task_file(self, request: Request) -> web.StreamResponse:
+        """流式回传合并完成的 YouTube 媒体文件并自动清理临时目录（GET /api/ytb/file/{task_id}）"""
+        task_id = request.match_info.get('task_id', '').strip()
+        if not _TASK_ID_RE.match(task_id):
+            return web.Response(text='无效的任务 ID', status=400)
+
+        task = self.ytb_handler.tasks.get(task_id)
+        if not task:
+            return web.Response(text='任务不存在或文件已清理', status=404)
+        if task.get('status') != 'completed':
+            return web.Response(text='媒体尚未准备完成', status=409)
+
+        filepath = task.get('filepath')
+        if not filepath or not os.path.isfile(filepath):
+            self.ytb_handler.cleanup_task(task_id)
+            return web.Response(text='临时文件不存在', status=404)
+
+        try:
+            return await _stream_youtube_file(request, task)
+        finally:
+            self.ytb_handler.cleanup_task(task_id)
+
     async def media_proxy(self, request: Request) -> Response:
-        """白名单保护的封面/头像/图片代理（禁重定向 + 体积上限 + 复用连接池）"""
+        """白名单保护的封面/头像/图片代理（受控单跳白名单校验 + 体积上限 + 复用连接池）"""
         target = request.query.get('url', '').strip()
         if not target:
             return web.Response(text='缺少 url 参数', status=400)
 
         parsed = urlparse(target)
-        if parsed.scheme not in ('http', 'https') or (parsed.hostname or '').lower() not in ALLOWED_MEDIA_HOSTS:
+        host = (parsed.hostname or '').lower()
+        if parsed.scheme not in ('http', 'https') or host not in ALLOWED_MEDIA_HOSTS:
             return web.Response(text='不支持的媒体域名', status=403)
 
-        proxy = self._get_system_proxy(target)
+        proxy = self.config.resolve_proxy(target)
         timeout = aiohttp.ClientTimeout(total=30, sock_connect=15, sock_read=20)
+        referer = 'https://www.youtube.com/' if host in YOUTUBE_MEDIA_HOSTS else 'https://x.com/'
         headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-            'Referer': 'https://x.com/',
+            'User-Agent': USER_AGENT,
+            'Referer': referer,
         }
-        session: aiohttp.ClientSession = request.app['http_session']
+        session: aiohttp.ClientSession = request.app[HTTP_SESSION_KEY]
         try:
-            async with session.get(
-                target,
-                headers=headers,
-                proxy=proxy,
-                timeout=timeout,
-                allow_redirects=False,
-            ) as upstream:
-                if upstream.status != 200:
-                    return web.Response(status=upstream.status)
-                chunks = bytearray()
-                async for chunk in upstream.content.iter_chunked(65536):
-                    chunks.extend(chunk)
-                    if len(chunks) > MAX_PROXY_BYTES:
-                        return web.Response(text='媒体体积超出限制', status=413)
-                return web.Response(
-                    body=bytes(chunks),
-                    headers={
-                        'Content-Type': upstream.headers.get('Content-Type', 'image/jpeg'),
-                        'Cache-Control': 'public, max-age=3600',
-                    },
-                )
+            current_url = target
+            for _ in range(2):
+                async with session.get(
+                    current_url,
+                    headers=headers,
+                    proxy=proxy,
+                    timeout=timeout,
+                    allow_redirects=False,
+                ) as upstream:
+                    if upstream.status in (301, 302, 303, 307, 308):
+                        loc = upstream.headers.get('Location', '')
+                        next_url = urljoin(current_url, loc)
+                        next_parsed = urlparse(next_url)
+                        if (
+                            next_parsed.scheme in ('http', 'https')
+                            and (next_parsed.hostname or '').lower() in ALLOWED_MEDIA_HOSTS
+                        ):
+                            current_url = next_url
+                            continue
+                        return web.Response(text='不允许重定向到非白名单域名', status=403)
+
+                    if upstream.status != 200:
+                        return web.Response(status=upstream.status)
+                    chunks = bytearray()
+                    async for chunk in upstream.content.iter_chunked(65536):
+                        chunks.extend(chunk)
+                        if len(chunks) > MAX_PROXY_BYTES:
+                            return web.Response(text='媒体体积超出限制', status=413)
+                    return web.Response(
+                        body=bytes(chunks),
+                        headers={
+                            'Content-Type': upstream.headers.get('Content-Type', 'image/jpeg'),
+                            'Cache-Control': 'public, max-age=3600',
+                        },
+                    )
+            return web.Response(status=502)
         except Exception as e:
             logger.warning(f"媒体代理加载失败: {e}")
             return web.Response(status=502)
@@ -360,17 +525,35 @@ class VideoAPI:
             return web.Response(text=index_file.read_text(encoding='utf-8'), content_type='text/html')
         return web.Response(text='前端文件未找到', status=404)
 
-    async def download(self, request: Request) -> Response:
-        """流式代理下载任意媒体（视频 / 实况动图 / 高清原图）
+    async def download(self, request: Request) -> web.StreamResponse:
+        """流式代理下载任意媒体（X 视频 / 实况动图 / 高清原图 + YouTube 视频/音频）
 
-        GET /download?url=https://x.com/user/status/123&index=0
+        GET /download?url=...&index=0[&format_id=best]
         """
         url = request.query.get('url', '').strip()
         if not url:
             return web.Response(text='缺少 url 参数', status=400)
 
-        if not is_x_video_url(url):
-            return web.Response(text='无效的 X/Twitter 推文链接', status=400)
+        platform = detect_platform(url)
+        if not platform:
+            return web.Response(text='无效的链接，仅支持 X/Twitter 与 YouTube', status=400)
+
+        # YouTube 同步流式下载分支（兼容 Apple 快捷指令、curl 与直接链接调用）
+        if platform == 'youtube':
+            format_id = request.query.get('format_id', 'best').strip() or 'best'
+            task_id, fut = await self._start_youtube_task(url, format_id)
+            try:
+                done_task = await fut
+                filepath = done_task.get('filepath')
+                if not filepath or not os.path.isfile(filepath):
+                    return web.Response(text='下载失败：未找到媒体文件', status=500)
+
+                return await _stream_youtube_file(request, done_task)
+            except Exception as e:
+                logger.error(f"YouTube 同步流式下载失败: {e}")
+                return web.Response(text=str(e) or 'YouTube 下载失败，请稍后重试', status=502)
+            finally:
+                self.ytb_handler.cleanup_task(task_id)
 
         raw_index = request.query.get('index', '0').strip()
         if not raw_index.isdigit():
@@ -378,8 +561,8 @@ class VideoAPI:
         media_index = int(raw_index)
 
         try:
-            session: aiohttp.ClientSession = request.app['http_session']
-            content = await self._extract_cached(url, session=session)
+            session: aiohttp.ClientSession = request.app[HTTP_SESSION_KEY]
+            content = await self._extract_cached(url, platform, session)
             media_items = content.get('media') or []
             if not media_items:
                 return web.Response(text='未找到可下载的媒体内容', status=404)
@@ -388,26 +571,21 @@ class VideoAPI:
 
             target_item = media_items[media_index]
             tweet = content.get('tweet') or {}
-            title = (tweet.get('raw_text') or tweet.get('author_name') or 'xvideo').splitlines()[0]
+            title = tweet.get('raw_text') or tweet.get('author_name') or 'xvideo'
             ext = target_item.get('ext') or ('jpg' if target_item.get('kind') == 'photo' else 'mp4')
             suffix = f'_{media_index + 1}' if len(media_items) > 1 else ''
-
-            safe_title = ''.join(c for c in title if c.isalnum() or c in (' ', '-', '_')).strip()
-            utf8_filename = f"{(safe_title[:45] or 'xvideo')}{suffix}.{ext}"
-            ascii_title = ''.join(c for c in safe_title if c.isascii()).strip()
-            ascii_filename = f"{(ascii_title[:45] or 'xvideo')}{suffix}.{ext}"
-            disposition = f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{quote(utf8_filename)}'
+            disposition = _build_content_disposition(title=title, ext=ext, fallback='xvideo', suffix=suffix)
 
             direct_url = target_item.get('url') or ''
             default_mime = 'image/jpeg' if target_item.get('kind') == 'photo' else 'video/mp4'
 
             # 优先流式直连代理（复用连接池，支持视频 MP4、实况动图 MP4 和高清原图）
             if direct_url and '.m3u8' not in direct_url:
-                proxy = self._get_system_proxy(direct_url)
+                proxy = self.config.resolve_proxy(direct_url)
                 logger.info(f"流式代理下载 [{target_item.get('kind')}#{media_index}]: {direct_url}")
                 timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=60)
                 headers = {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+                    'User-Agent': USER_AGENT,
                     'Referer': 'https://x.com/',
                 }
                 async with session.get(direct_url, headers=headers, proxy=proxy, timeout=timeout) as upstream:
@@ -430,72 +608,34 @@ class VideoAPI:
             if target_item.get('kind') == 'photo':
                 return web.Response(text='图片下载失败，请稍后重试', status=502)
 
-            # 回退：当推文仅有 HLS 流时使用 yt-dlp 按索引并发分片下载并流式分块输出
-            import yt_dlp
-
-            tmp_dir = tempfile.mkdtemp()
-            tmp_path = tmp_dir + '/video.%(ext)s'
-            ydl_opts = {
-                'quiet': True,
-                'no_warnings': True,
-                'outtmpl': tmp_path,
-                'format': 'best[ext=mp4]/bestvideo+bestaudio/best',
-                'merge_output_format': 'mp4',
-                'playlist_items': str(media_index + 1),
-                'concurrent_fragment_downloads': 8,
-            }
-
-            cookie_file = None
-            if self.config:
-                cookie_file = self.config.get_twitter_cookie_file()
-                if cookie_file:
-                    ydl_opts['cookiefile'] = cookie_file
-
-            try:
-                loop = asyncio.get_running_loop()
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    await loop.run_in_executor(None, ydl.download, [url])
-
-                downloaded_file = None
-                for f in Path(tmp_dir).iterdir():
-                    if f.is_file() and f.suffix in ('.mp4', '.webm', '.mkv'):
-                        downloaded_file = f
-                        break
-
-                if not downloaded_file:
-                    return web.Response(text='下载失败：未找到视频文件', status=500)
-
-                stream_resp = web.StreamResponse(
-                    status=200,
-                    headers={
-                        'Content-Disposition': disposition,
-                        'Content-Type': 'video/mp4',
-                        'Content-Length': str(downloaded_file.stat().st_size),
-                    }
+            # HLS 或直链不可用时，先将视频下载到临时文件。
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                video = await self.handler.download_video(
+                    url, Path(tmp_dir) / 'video.mp4', index=target_item.get('source_index', media_index),
                 )
-                await stream_resp.prepare(request)
-                with downloaded_file.open('rb') as f:
-                    while chunk := f.read(65536):
-                        await stream_resp.write(chunk)
-                await stream_resp.write_eof()
-                return stream_resp
-            finally:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                if cookie_file:
-                    try:
-                        os.remove(cookie_file)
-                    except OSError:
-                        pass
+                if not video:
+                    return web.Response(text='下载失败：未找到视频文件', status=500)
+                ext = video.suffix.lstrip('.')
+                disposition = _build_content_disposition(title, ext, suffix=suffix)
+                mime = {'webm': 'video/webm', 'mkv': 'video/x-matroska'}.get(ext, 'video/mp4')
+                return await _stream_file(request, video, disposition, mime)
 
         except Exception as e:
             logger.error(f"下载失败: {e}", exc_info=True)
             return web.Response(text='下载失败，请稍后重试', status=500)
 
+    def cleanup_all(self) -> None:
+        """退出时清理所有残余 YouTube 临时目录与线程池"""
+        for tid in list(self.ytb_handler.tasks):
+            self.ytb_handler.cleanup_task(tid)
+        self.ytb_handler.executor.shutdown(wait=False)
+        self.ytb_handler.extract_executor.shutdown(wait=False, cancel_futures=True)
+
 
 def create_rate_limit_middleware(limit_per_minute: int, trust_proxy: bool = False):
     """基于客户端 IP 的滑动窗口限流中间件（防转发头伪造 + 定期清理空桶）"""
     buckets: dict[str, deque[float]] = defaultdict(deque)
-    protected_paths = {'/parse', '/extract'}
+    protected_paths = {'/parse', '/extract', '/api/ytb/download'}
 
     @web.middleware
     async def rate_limit_middleware(request: Request, handler):
@@ -532,13 +672,16 @@ def create_rate_limit_middleware(limit_per_minute: int, trust_proxy: bool = Fals
 
 async def _init_http_session(app: web.Application) -> None:
     connector = aiohttp.TCPConnector(limit=50, ttl_dns_cache=300)
-    app['http_session'] = aiohttp.ClientSession(connector=connector)
+    app[HTTP_SESSION_KEY] = aiohttp.ClientSession(connector=connector)
 
 
 async def _close_http_session(app: web.Application) -> None:
-    session = app.get('http_session')
+    session = app.get(HTTP_SESSION_KEY)
     if session and not session.closed:
         await session.close()
+    api = app.get(VIDEO_API_KEY)
+    if isinstance(api, VideoAPI):
+        api.cleanup_all()
 
 
 def create_app(config: Config | None = None) -> web.Application:
@@ -553,6 +696,7 @@ def create_app(config: Config | None = None) -> web.Application:
             )
         ]
     )
+    app[VIDEO_API_KEY] = api
     app.on_startup.append(_init_http_session)
     app.on_cleanup.append(_close_http_session)
     app.router.add_get('/', api.index)
@@ -560,6 +704,9 @@ def create_app(config: Config | None = None) -> web.Application:
     app.router.add_get('/extract', api.extract)
     app.router.add_get('/health', api.health)
     app.router.add_get('/download', api.download)
+    app.router.add_post('/api/ytb/download', api.ytb_start_download)
+    app.router.add_get('/api/ytb/status/{task_id}', api.ytb_task_status)
+    app.router.add_get('/api/ytb/file/{task_id}', api.ytb_task_file)
     app.router.add_get('/media-proxy', api.media_proxy)
     app.router.add_get('/api/config', api.public_config)
     app.router.add_get('/shortcut', api.shortcut_file)
@@ -570,21 +717,22 @@ def create_app(config: Config | None = None) -> web.Application:
 
 def main():
     """启动服务器"""
-    parser = argparse.ArgumentParser(description="X 视频解析 API 服务")
+    os.chdir(Path(__file__).resolve().parent)
+    parser = argparse.ArgumentParser(description="X / YouTube 视频与媒体解析 API 服务")
     parser.add_argument('--host', default='0.0.0.0', help='监听地址')
     parser.add_argument('--port', type=int, default=8080, help='监听端口')
     args = parser.parse_args()
 
-    logger.info(f"🚀 启动服务: http://{args.host}:{args.port}")
-    logger.info(f"🌐 Web 界面: http://{args.host}:{args.port}/")
-    logger.info(f"📝 API 端点:")
-    logger.info(f"   POST   /parse       - 解析视频 (JSON Body)")
-    logger.info(f"   GET    /extract     - 全量提取推文与媒体")
-    logger.info(f"   GET    /download    - 按索引流式代理下载媒体")
-    logger.info(f"   GET    /media-proxy - 封面/图片代理")
-    logger.info(f"   GET    /health      - 健康检查")
-
-    app = create_app()
+    config = Config()
+    logging.basicConfig(
+        level=config.log_level,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    )
+    if config.resolve_proxy():
+        logger.info("媒体代理来源为 %s", "PROXY_URL" if config.proxy_url.strip() else "环境变量或系统静态代理")
+    else:
+        logger.info("未检测到媒体代理。使用 PAC 规则时，请在 .env 配置 PROXY_URL 后重启。")
+    app = create_app(config)
     web.run_app(app, host=args.host, port=args.port)
 
 

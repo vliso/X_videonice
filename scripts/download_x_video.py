@@ -1,32 +1,19 @@
 #!/usr/bin/env python3
-"""
-X/Twitter 视频下载脚本
-
-使用方法:
-    python3 scripts/download_x_video.py <推文链接>
-    python3 scripts/download_x_video.py <推文链接> --output /path/to/save
-
-示例:
-    python3 scripts/download_x_video.py https://x.com/user/status/123456
-    python3 scripts/download_x_video.py https://x.com/user/status/123456 --output ~/Downloads
-"""
+"""下载单条 X/Twitter 视频，命令行参数见 --help。"""
 import argparse
 import asyncio
-import os
 import sys
 from pathlib import Path
 
 # 添加项目根目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import Config
 from handlers.link_handler import LinkHandler
 
 
 async def download_video(url: str, output_dir: str = None):
     """下载 X 视频"""
-    config = Config()
-    handler = LinkHandler(config)
+    handler = LinkHandler()
 
     print(f"🔍 正在解析: {url}")
     print("-" * 60)
@@ -45,11 +32,7 @@ async def download_video(url: str, output_dir: str = None):
     print()
 
     # 确定输出目录
-    if output_dir:
-        output_path = Path(output_dir)
-    else:
-        output_path = Path.home() / "Downloads"
-
+    output_path = Path(output_dir).expanduser() if output_dir else Path.home() / "Downloads"
     output_path.mkdir(parents=True, exist_ok=True)
 
     # 生成文件名（清理特殊字符并限制长度，避免超过文件系统 255 字节上限）
@@ -72,64 +55,13 @@ async def download_video(url: str, output_dir: str = None):
     print()
 
     try:
-        import yt_dlp
-
-        ydl_opts = {
-            'quiet': True,
-            'no_warnings': True,
-            'outtmpl': f'{full_path.with_suffix("")}.%(ext)s',
-            'format': 'best[ext=mp4]/bestvideo+bestaudio/best',
-            'merge_output_format': 'mp4',
-            'overwrites': True,
-            'concurrent_fragment_downloads': 8,
-        }
-
-        # 添加 Cookie 支持
-        cookie_file = config.get_twitter_cookie_file()
-        if cookie_file:
-            ydl_opts['cookiefile'] = cookie_file
-
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                await asyncio.get_running_loop().run_in_executor(
-                    None,
-                    ydl.download,
-                    [url]
-                )
-            print()
-            print("✅ 下载完成!")
-
-            # 检查实际下载的文件
-            actual_file = full_path
-            if not full_path.exists():
-                # yt-dlp 可能添加了 .mp4 后缀或其他格式
-                possible_files = [
-                    full_path,
-                    full_path.with_suffix('.mp4'),
-                    full_path.with_suffix('.webm'),
-                    output_path / f"{safe_title}.mp4",
-                ]
-                for f in possible_files:
-                    if f.exists():
-                        actual_file = f
-                        break
-
-            print(f"📁 文件位置: {actual_file}")
-
-            # 显示文件大小
-            if actual_file.exists():
-                size_mb = actual_file.stat().st_size / (1024 * 1024)
-                print(f"📊 文件大小: {size_mb:.2f} MB")
-
-            return True
-        finally:
-            # 清理 Cookie 文件
-            if cookie_file:
-                try:
-                    os.remove(cookie_file)
-                except:
-                    pass
-
+        actual_file = await handler.download_video(url, full_path)
+        if not actual_file:
+            print("❌ 未找到下载完成的视频文件")
+            return False
+        print(f"✅ 下载完成，文件位置为 {actual_file}")
+        print(f"📊 文件大小为 {actual_file.stat().st_size / (1024 * 1024):.2f} MB")
+        return True
     except Exception as e:
         print(f"❌ 下载失败: {e}")
         return False

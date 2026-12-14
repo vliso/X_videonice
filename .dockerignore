@@ -1,39 +1,18 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.venv/
-venv/
-.env
-.env.example
-
-# Git
-.git/
-.gitignore
-
-# Testing
-.pytest_cache/
-htmlcov/
-.coverage
-coverage.xml
-
-# Logs
-*.log
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Docs
-docs/
-*.md
-
-# Claude
-CLAUDE.md
+# 构建上下文只包含运行时文件。
+**
+!requirements.txt
+!server.py
+!bot.py
+!config.py
+!handlers/
+!handlers/*.py
+!utils/
+!utils/*.py
+!static/
+!static/*.html
+!static/*.css
+!static/*.js
+**/__pycache__/
+**/*.pyc
+**/.DS_Store
+**/.env*

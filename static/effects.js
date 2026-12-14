@@ -1,5 +1,4 @@
-// XVideo — ReactBits 风格视觉特效引擎（重构版：零漂移、零背景脏污、精准贴合圆角）
-// 包含: Canvas 淡紫色 Electric Border + 全屏舒缓 Swarm Cursor + 4 角独立插值 Target Cursor
+// Canvas 边框、粒子背景和鼠标指针效果
 
 (function () {
     const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -90,28 +89,22 @@
             }
         }
 
-        // 使用 ResizeObserver 替代每帧 getBoundingClientRect()，消除同步布局回流
-        if (typeof ResizeObserver !== 'undefined') {
-            const ro = new ResizeObserver((entries) => {
-                for (const entry of entries) {
-                    const inst = instanceMap.get(entry.target);
-                    if (inst) {
-                        const rect = entry.target.getBoundingClientRect();
-                        updateInstanceSize(inst, rect.width, rect.height);
-                    }
-                }
-            });
-            instances.forEach((inst) => {
-                const rect = inst.shell.getBoundingClientRect();
-                updateInstanceSize(inst, rect.width, rect.height);
-                ro.observe(inst.shell);
-            });
-        } else {
-            instances.forEach((inst) => {
-                const rect = inst.shell.getBoundingClientRect();
-                updateInstanceSize(inst, rect.width, rect.height);
-            });
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                const inst = instanceMap.get(entry.target);
+                if (inst) measure(inst);
+            }
+        });
+
+        function measure(inst) {
+            const { width, height } = inst.shell.getBoundingClientRect();
+            updateInstanceSize(inst, width, height);
         }
+
+        instances.forEach((inst) => {
+            measure(inst);
+            observer?.observe(inst.shell);
+        });
 
         function draw(now) {
             if (document.hidden) {

@@ -6,7 +6,7 @@ __pycache__/
 .Python
 env/
 venv/
-.venv/
+.venv*/
 ENV/
 build/
 develop-eggs/
@@ -32,6 +32,9 @@ coverage.xml
 
 # Environment
 .env
+.env.*
+!.env.example
+*cookies.txt
 
 # IDE
 .vscode/

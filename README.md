@@ -1,259 +1,122 @@
-# XVideo — X / Twitter 全媒体解析与下载工具
+# XVideo
 
-一个简洁高效的 X (Twitter) 媒体解析与下载服务，支持 **Web 端液态玻璃界面**、**iOS / macOS Apple 快捷指令**、**HTTP API**、**命令行工具** 与 **Telegram Bot**，支持单条推文内的**多视频、实况动图（Animated GIF）、多张高清原图（PNG/WebP/JPG）混排全量提取**以及**推文原格式正文一键复制**。
+XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页和 HTTP API 共用 [server.py](server.py)。另有独立的 X 视频命令行工具和 Telegram Bot。
 
----
+- **X / Twitter** 支持带 `/status/数字ID` 的 HTTP 或 HTTPS 链接，可提取正文、作者、视频、动图和图片。网页支持按项下载或依次保存多项媒体。动图通常以 MP4 返回。
+- **YouTube** 可提取标题、简介摘要和可用格式。网页支持选择视频画质或音频格式。实际选项取决于来源和 FFmpeg，格式不可用时可能回退。
+- **Apple 快捷指令** 可直接请求下载接口，设置方法见 [快捷指令指南](ios_shortcut.md)。
 
-## 一、项目简介
+## 本地运行
 
-### 核心特性
-- **双引擎全量解析**：
-  - 主引擎调用 `FxTwitter JSON API`，毫秒级返回完整推文原格式正文（保留段落、换行、Emoji、标签）、作者信息与全部媒体（支持图文混排、多视频、实况动图 GIF 与 `?name=orig` 高清原图）。
-  - 兜底引擎使用 `yt-dlp`（支持多视频 `entries` 展开与 Cookie 认证访问 18+ / 受限内容）。
-- **流式代理下载与页内进度**：
-  - 优先识别渐进式 MP4 直链并通过 `aiohttp.web.StreamResponse` 流式透传，浏览器秒级开始下载，支持按索引下载任意单项媒体或一键顺序批量保存。
-  - 前端在当前页通过 `ReadableStream` + **Status Mark** 实时显示下载进度与完成对勾，无需弹出新窗口。
-- **封面与图片稳定代理**：
-  - 内置白名单保护的 `/media-proxy` 接口（仅放行 Twitter 官方媒体域名、禁止重定向、限制单文件体积上限），彻底解决浏览器直连 `pbs.twimg.com` 封面裂图问题。
-- **极简液态玻璃 UI（Liquid Glass）**：
-  - 支持自动跟随系统浅色（纯白 `#FFFFFF`）/ 深色（纯黑 `#000000`）主题及手动切换；
-  - 集成 Canvas 淡紫色 Electric Border、360° 边缘 Star Border、全屏自适应 Swarm Cursor 粒子群、不旋转磁吸 Target Cursor 与抽屉式缓慢展开一屏紧凑布局。
-- **生产级安全与工程规范**：
-  - 共享 `aiohttp.ClientSession` 连接池、滑动窗口 IP 限流（默认防 `X-Forwarded-For` 伪造）、SSRF 白名单、Docker Compose v2 日志轮转与 34 项自动化单元测试。
+在当前仓库根目录执行。项目使用 Python 3.11 及以上版本，推荐与 [Dockerfile](Dockerfile) 一致的 Python 3.12。YouTube 解析请准备 Node.js 24 或受 yt-dlp 支持的 Deno，并确保运行服务时可从 PATH 找到。容器部署见 [部署指南](DEPLOY.md)。
 
-### 项目结构
-```text
-xvideo/
-├── server.py                  # Web / API 主服务（aiohttp）
-├── config.py                  # Pydantic Settings 配置管理
-├── bot.py                     # Telegram Bot 入口（可选）
-├── handlers/
-│   ├── link_handler.py        # FxTwitter + yt-dlp 双引擎解析核心
-│   └── message_handler.py     # Telegram Bot 消息处理
-├── utils/
-│   ├── validators.py          # X/Twitter 域名与推文 ID 校验
-│   └── formatter.py           # 消息格式化工具
-├── static/
-│   ├── index.html             # 液态玻璃前端页面
-│   ├── style.css              # 纯白/纯黑液态玻璃样式与动效
-│   ├── effects.js             # Electric Border / Swarm Cursor / Target Cursor 引擎
-│   └── app.js                 # 全媒体画廊、页内流式下载与复制原格式逻辑
-├── scripts/
-│   ├── download_x_video.py    # 命令行下载工具
-│   ├── deploy.sh              # 服务器一键部署脚本
-│   └── get_x_cookie.sh        # Cookie 提取辅助脚本
-├── tests/                     # pytest 自动化测试套件（34 项用例）
-├── twitter-proxy-worker.js    # Cloudflare Worker 代理脚本（带域名白名单）
-├── nginx.conf                 # Nginx HTTPS 反向代理示例（含 /download 禁缓冲）
-├── Dockerfile                 # Python 3.12 容器构建文件
-├── docker-compose.yml         # Docker Compose v2 编排与日志轮转
-└── requirements.txt           # Python 依赖清单
-```
+**macOS / Linux**
 
----
-
-## 二、环境依赖与安装步骤
-
-### 环境要求
-- **Python**：推荐 **Python 3.12**（与 `Dockerfile` 一致，避免高版本编译轮子问题）
-- **FFmpeg**：用于回退 HLS 分片流时的音视频合并（建议加入系统 `PATH`）
-- **网络环境**：运行机器需可访问 `x.com` / `api.fxtwitter.com`（程序会自动继承系统代理及 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量）
-- **Docker**（可选）：Docker 24+ 与 Docker Compose v2（容器化部署时使用）
-
-### 方式一：本地运行（推荐开发/个人使用）
-
-#### macOS / Linux
 ```bash
-# 1. 克隆项目
-git clone https://github.com/xc9973/xvideo.git
-cd xvideo
-
-# 2. 创建并激活 Python 3.12 虚拟环境
 python3.12 -m venv .venv
 source .venv/bin/activate
-
-# 3. 安装依赖
-pip install -r requirements.txt
-
-# 4. 复制环境变量配置
-cp .env.example .env
+python -m pip install -r requirements.txt
+python server.py --host 127.0.0.1
 ```
 
-#### Windows (PowerShell)
+**Windows PowerShell**
+
 ```powershell
-# 1. 克隆项目
-git clone https://github.com/xc9973/xvideo.git
-Set-Location xvideo
-
-# 2. 创建虚拟环境并安装依赖（推荐使用 uv 或 Python 3.12）
-uv venv --python 3.12 .venv
-uv pip install --python .venv\Scripts\python.exe -r requirements.txt
-
-# 3. 复制环境变量配置
-Copy-Item .env.example .env
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe server.py --host 127.0.0.1
 ```
 
-### 方式二：Docker Compose 部署（推荐服务器部署）
+打开 `http://127.0.0.1:8080/`。省略 `--host` 时监听 `0.0.0.0`，可用 `--port` 修改端口。纯 Web 模式使用默认配置即可启动。运行机器需要能访问相关平台和媒体源。音视频合并与 MP3 转换优先使用系统 FFmpeg，找不到时尝试 `imageio-ffmpeg`。
+
+## 配置
+
+[.env.example](.env.example) 列出了全部字段和默认值。首次配置时可复制为 `.env`，已有文件请直接编辑。环境变量优先于 `.env`，字段名忽略大小写。修改后重启本地进程。容器配置更新方式见 [部署指南](DEPLOY.md)。
+
+| 用途 | 字段与行为 |
+| --- | --- |
+| 日志 | `LOG_LEVEL` 控制服务和 Bot 的日志级别。 |
+| 限流 | `RATE_LIMIT_PER_MINUTE` 是每个客户端 IP 的 60 秒滑动窗口额度，最小为 1。`/extract`、`/parse` 和 `/api/ytb/download` 共享额度，超限返回 429。`/download` 不计入该额度。 |
+| 反向代理 | `TRUST_PROXY` 控制限流是否读取转发的客户端 IP。只有可信反向代理能连接应用时才开启。 |
+| 出站代理 | `PROXY_URL` 供解析、封面和下载请求共用。留空时查找环境变量或系统静态代理。容器中的回环地址指向容器自身。 |
+| 可选凭证 | X 使用 `TWITTER_COOKIE`。YouTube 相关字段为 `YOUTUBE_COOKIE_FILE`、`YOUTUBE_COOKIE` 和 `YOUTUBE_COOKIES_FROM_BROWSER`。请勿提交凭证、发布含凭证的日志或向不可信用户开放已配置凭证的服务。 |
+| Apple 快捷指令 | `IOS_SHORTCUT_URL` 会公开给网页。留空时显示手动设置引导。 |
+| Telegram | `BOT_TOKEN` 和 `ALLOWED_USER_IDS` 仅启动 Bot 时必需。用户 ID 以英文逗号分隔，空白名单不允许启动。 |
+
+## YouTube 解析和下载排查
+
+使用 macOS 规则代理时，浏览器能打开 YouTube 并不能保证后端也能连接。服务不会执行系统 PAC 脚本。请在本地 `.env` 中填写代理客户端的实际 HTTP 监听地址，例如 `PROXY_URL=http://127.0.0.1:1087`，端口以客户端设置为准。重启后查看启动日志中的代理来源。日志仅说明已读取配置，`/health` 也只检查本地服务，实际连通性需用视频链接验证。
+
+YouTube 的 `/extract` 和 `/parse` 请求最多等待解析结果 35 秒，超时返回 504，连接被重置返回 502。网页等待 YouTube 解析响应的上限为 45 秒。文件下载不受上述解析时限影响。
+
+若出现 HTTP 403，先在启动服务的虚拟环境内运行 `python -m yt_dlp --version`，并用 `python -m pip install -U -r requirements.txt` 更新依赖后重启。Python 3.9 的旧环境需用 Python 3.12 新建虚拟环境。
+
+已开始传输的媒体遇到 403 时，服务会重新解析一次并尝试续传。若仍失败，服务会清理残片并保留错误信息。HTTP 429 表示请求过于频繁，请稍后再试。
+
+## 其他入口
+
+在已激活的虚拟环境中运行。命令行工具只下载 X 视频，默认目录为 `~/Downloads`，可通过 `-o` 或 `--output` 修改。示例链接请换为可访问的真实推文。
+
 ```bash
-git clone https://github.com/xc9973/xvideo.git
-cd xvideo
-cp .env.example .env
-# 按需编辑 .env 后一键构建并后台启动（映射宿主机 58080 -> 容器 8080）
-docker compose up -d --build
+python scripts/download_x_video.py 'https://x.com/user/status/123456789' -o ./downloads
 ```
 
----
+配置 Telegram 后运行 `python bot.py`。Bot 通过轮询接收白名单用户发来的单条链接，返回文字摘要与 X 媒体链接或 YouTube 观看页链接。选择 YouTube 格式和下载文件请使用网页或 API。
 
-## 三、配置说明（`.env`）
+## HTTP API
 
-配置文件位于项目根目录 `.env`（可从 `.env.example` 复制），所有字段大小写不敏感：
+以下路径相对于服务根地址。GET 的 `url` 参数需整体做 URL 编码，POST 使用 JSON 对象。网页入口为 `GET /`，静态资源由 `/static/` 提供。
 
-| 环境变量 | 必填 | 默认值 | 说明 |
-| :--- | :---: | :--- | :--- |
-| `LOG_LEVEL` | 否 | `INFO` | 日志级别：`DEBUG` / `INFO` / `WARNING` / `ERROR` / `CRITICAL` |
-| `TWITTER_COOKIE` | 否 | 空 | X/Twitter 登录 Cookie，用于访问 18+ 或登录可见内容。格式：`auth_token=xxx; ct0=xxx; twid=xxx` |
-| `IOS_SHORTCUT_URL` | 否 | 空 | Apple 快捷指令 iCloud 分享链接（`https://www.icloud.com/shortcuts/...`）。配置后前端「添加到 Apple 快捷指令」按钮点击直接跳转一键安装 |
-| `RATE_LIMIT_PER_MINUTE` | 否 | `5` | 单 IP 每分钟允许调用 `/extract` 与 `/parse` 的最大次数（`>= 1`） |
-| `TRUST_PROXY` | 否 | `false` | 是否信任 `X-Real-IP` / `X-Forwarded-For` 请求头。**仅在部署于 Nginx 等可信反向代理之后时设为 `true`**，直连公网时保持 `false` 防伪造绕过限流 |
-| `BOT_TOKEN` | 仅 Bot | 空 | Telegram Bot Token（纯 Web/API 模式无需配置） |
-| `ALLOWED_USER_IDS` | 仅 Bot | 空 | 允许使用 Telegram Bot 的用户 ID，英文逗号分隔，如 `123456,789012` |
+| 方法与路径 | 请求与响应 |
+| --- | --- |
+| `GET /extract` | 传入 `url`，返回正文、作者、媒体数组及可用格式。 |
+| `POST /parse` | 传入 `url`，返回 `success`、`platform` 和单视频 `data`。YouTube 的 `data.url` 为观看页，`data.formats` 为格式列表。 |
+| `GET /download` | 传入 `url`，返回文件。X 可加 `index`，从 0 开始。YouTube 可加 `format_id`，默认为 `best`。 |
+| `POST /api/ytb/download` | 传入 YouTube `url` 和可选的 `format_id`，返回 `success`、`task_id`。 |
+| `GET /api/ytb/status/{task_id}` | 查询 `status`、`phase`、`percent`、`speed`、字节数和 `error` 等。 |
+| `GET /api/ytb/file/{task_id}` | 领取已完成的文件，尚未完成返回 409，找不到任务或文件返回 404。 |
+| `GET /media-proxy` | 传入 `url`，代理允许域名中的图片或封面，单个响应上限 15 MiB。 |
+| `GET /api/config` | 返回公开的 `ios_shortcut_url`。 |
+| `GET /shortcut` | 返回预填服务下载地址的 `XVideo.shortcut` 模板。 |
+| `GET /health` | 返回 `{"status":"ok"}`，仅表示 HTTP 服务可响应。 |
 
-### 获取 `TWITTER_COOKIE` 步骤
-1. 在浏览器登录 `https://x.com`。
-2. 按 `F12` 打开开发者工具 → 切换到 **Network** 标签页。
-3. 刷新页面，任选一条发往 `x.com` 的请求，在 **Request Headers** 中复制 `Cookie` 值，至少保留 `auth_token=...; ct0=...`。
-4. 填入 `.env` 中的 `TWITTER_COOKIE=` 并重启服务。
+### 解析与下载
 
----
-
-## 四、启动、运行与调用示例
-
-### 1. 启动 Web / API 服务
 ```bash
-# 默认监听 0.0.0.0:8080
-python server.py --host 0.0.0.0 --port 8080
+base='http://127.0.0.1:8080'
+url='https://x.com/user/status/123456789'
+curl -fsSG "$base/extract" --data-urlencode "url=$url"
+curl -fG -OJ "$base/download" --data-urlencode "url=$url" --data-urlencode 'index=0'
+curl -fsS "$base/parse" -H 'Content-Type: application/json' -d '{"url":"https://youtu.be/dQw4w9WgXcQ"}'
 ```
-启动后浏览器访问：**`http://localhost:8080/`**。
 
-### 2. 启动 Telegram Bot（可选）
-在 `.env` 配置好 `BOT_TOKEN` 和 `ALLOWED_USER_IDS` 后：
+`/extract` 成功时包含 `success`、`platform`、`type`、`original_url`、`tweet` 和 `media`。`platform` 为 `x` 或 `youtube`。`type` 为 `video`、`photos`、`mixed` 或 `text`。纯文字推文的 `media` 为空。
+
+- `tweet` 包含 `id`、`author_name`、`author_handle`、`author_avatar`、`created_at`、`raw_text` 和 `original_url`。YouTube 也使用这个对象，可能附带 `title`、`view_count`。
+- `media[]` 包含 `index`、`kind`、`platform`、`url`、`thumbnail`、`download_url`、`width`、`height`、`duration` 和 `ext`。`kind` 为 `video`、`gif` 或 `photo`。请用 `download_url` 获取文件，YouTube 的 `url` 指向观看页。
+- YouTube 在顶层和媒体项提供 `formats`，可将其中的 `id` 作为 `format_id`，例如 `720p`、`audio_m4a` 或 `audio_mp3`。`filesize` 可能为估算值。旧客户端的 `video` 和 `photos` 字段按内容保留，新代码使用 `media`。
+
+X 直链可直接转发，HLS 回退和 YouTube 下载会先在服务端生成临时文件。网页收到完整文件后才触发浏览器保存，大文件需要相应的浏览器内存和服务端磁盘空间。
+
+### YouTube 异步下载
+
+1. 用 `/extract` 查看可用格式，向 `/api/ytb/download` 提交相同的原始链接和所选 `format_id`。
+2. 用返回的 `task_id` 查询状态。`pending`、`downloading`、`processing` 表示仍在处理。进度按阶段计算，只有 `completed` 才能领取文件。`error` 表示失败。
+3. 领取文件的请求结束后会清理临时目录和任务记录，中断后可能需要重新创建任务。任务仅保存在当前进程中。创建任务或查询状态时会清理超过 10 分钟未更新的已完成或失败任务。
+
+## 开发与测试
+
 ```bash
-python bot.py
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
 ```
 
-### 3. 命令行直接下载视频
-```bash
-python scripts/download_x_video.py "https://x.com/user/status/123456789"
-python scripts/download_x_video.py "https://x.com/user/status/123456789" --output ~/Downloads
-```
+测试使用本机临时端口和模拟数据，无需真实平台凭证。代码入口、文档维护和前端检查见 [开发说明](CLAUDE.md)。
 
-### 4. HTTP API 调用示例
+## 致谢
 
-#### ① 全量提取推文与媒体（推荐）
-```bash
-curl "http://localhost:8080/extract?url=https%3A%2F%2Fx.com%2Fuser%2Fstatus%2F123456789"
-```
-返回示例：
-```json
-{
-  "success": true,
-  "type": "mixed",
-  "original_url": "https://x.com/user/status/123456789",
-  "tweet": {
-    "id": "123456789",
-    "author_name": "作者昵称",
-    "author_handle": "username",
-    "author_avatar": "/media-proxy?url=...",
-    "created_at": "Thu Dec 10 12:00:00 +0000 2026",
-    "raw_text": "保留原始换行的推文正文\n\n#标签",
-    "original_url": "https://x.com/user/status/123456789"
-  },
-  "media": [
-    {
-      "index": 0,
-      "kind": "video",
-      "url": "https://video.twimg.com/.../1280x720.mp4",
-      "thumbnail": "/media-proxy?url=...",
-      "download_url": "/download?url=...&index=0",
-      "width": 1280,
-      "height": 720,
-      "duration": 30.5,
-      "ext": "mp4"
-    },
-    {
-      "index": 1,
-      "kind": "photo",
-      "url": "https://pbs.twimg.com/media/xxx?format=png&name=orig",
-      "thumbnail": "/media-proxy?url=...",
-      "download_url": "/download?url=...&index=1",
-      "width": 1600,
-      "height": 837,
-      "duration": 0,
-      "ext": "png"
-    }
-  ]
-}
-```
-
-#### ② 按索引流式代理下载单项媒体
-```bash
-# 下载第 1 项媒体（index 默认 0）
-curl -OJ "http://localhost:8080/download?url=https%3A%2F%2Fx.com%2Fuser%2Fstatus%2F123456789&index=0"
-
-# 下载第 2 项媒体（例如该帖的第 2 张原图或实况动图）
-curl -OJ "http://localhost:8080/download?url=https%3A%2F%2Fx.com%2Fuser%2Fstatus%2F123456789&index=1"
-```
-
-#### ③ 仅解析视频直链（POST）
-```bash
-curl -X POST http://localhost:8080/parse \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://x.com/user/status/123456789"}'
-```
-
-#### ④ 其他内置端点
-- `GET /health` — 健康检查，返回 `{"status": "ok"}`
-- `GET /media-proxy?url=<encoded_twimg_url>` — 白名单保护的封面/头像代理
-- `GET /api/config` — 返回前端公开配置（如 `ios_shortcut_url`）
-- `GET /shortcut` — 动态生成预填当前服务地址的 `XVideo.shortcut` 模板文件
-
-### 5. 运行自动化测试
-```bash
-pytest -v
-```
-
----
-
-## 五、常见问题（FAQ）
-
-1. **解析提示“未找到推文或媒体内容”或超时？**
-   - 请确认本机已开启可访问 X/Twitter 的系统代理或配置了 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量。
-   - 若推文为 18+ / 敏感内容或仅登录可见，请在 `.env` 中填入有效的 `TWITTER_COOKIE` 并重启服务。
-   - 私密账号（锁推）或已被删除的推文无法解析。
-
-2. **为什么点击「添加到 Apple 快捷指令」会弹出引导弹窗而不是直接安装？**
-   - 苹果 iOS 15+ 禁止直接导入未签名的 `.shortcut` 文件，一键直跳必须使用 iCloud 分享链接。
-   - 你可以在 iPhone/Mac「快捷指令」App 中创建好指令后点击 **共享 → 拷贝 iCloud 链接**，将链接填入 `.env` 的 `IOS_SHORTCUT_URL` 并重启，即可实现点击按钮直接跳转安装。
-
-3. **Nginx 反向代理部署后大视频下载中断或卡顿？**
-   - 请参考根目录 [nginx.conf](nginx.conf)，为 `/download` 单独配置 `proxy_buffering off;` 与 `proxy_read_timeout 300s;`，并在 `.env` 中设置 `TRUST_PROXY=true`。
-
-4. **触发 `429 请求过于频繁` 怎么办？**
-   - 调大 `.env` 中的 `RATE_LIMIT_PER_MINUTE`（例如改为 `30`）后重启服务即可。
-
-5. **Windows 下运行 `python server.py` 报编码错误或虚拟环境异常？**
-   - 推荐使用 Python 3.12 环境，并在 PowerShell 启动前设置 `$env:PYTHONUTF8 = "1"`。
-
----
-
-## 六、项目鸣谢
-
-- **原项目与原作者**：本项目基于开源项目 **[xc9973/xvideo](https://github.com/xc9973/xvideo)**（作者：[@xc9973](https://github.com/xc9973)）进行二次增强、安全加固与前端重构，衷心感谢原作者的开源贡献！
-- **核心开源依赖与灵感参考**：
-  - [yt-dlp](https://github.com/yt-dlp/yt-dlp) — 强大的多媒体解析与下载引擎
-  - [FxTwitter / FixTweet](https://github.com/FixTweet/FxTwitter) — 推文全量元数据与多图/实况动图 JSON 解析接口
-  - [aiohttp](https://github.com/aio-libs/aiohttp) — Python 异步 HTTP 服务端与流式客户端框架
-  - [ReactBits](https://reactbits.dev) — Electric Border、Star Border、Swarm Cursor、Target Cursor、Status Mark 等前端交互动效设计灵感
+项目基于 [xc9973/xvideo](https://github.com/xc9973/xvideo)，YouTube 处理逻辑参考 [thsrite/ytb-dl](https://github.com/thsrite/ytb-dl)。感谢 [yt-dlp](https://github.com/yt-dlp/yt-dlp)、[FxTwitter](https://github.com/FixTweet/FxTwitter)、[aiohttp](https://github.com/aio-libs/aiohttp) 和 [ReactBits](https://reactbits.dev)。
 
 ## 许可证
+
 MIT License

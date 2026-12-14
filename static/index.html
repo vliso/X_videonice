@@ -3,13 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>XVideo — X / Twitter 媒体解析</title>
+    <title>XVideo — X / Twitter 与 YouTube 媒体解析</title>
     <script>
+        const THEME_KEY = 'xvideo_theme_v1';
         (function () {
             try {
-                var saved = localStorage.getItem('xvideo_theme_v1');
-                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                document.documentElement.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
+                const saved = localStorage.getItem(THEME_KEY);
+                const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                document.documentElement.setAttribute('data-theme', saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light'));
             } catch (e) {
                 document.documentElement.setAttribute('data-theme', 'dark');
             }
@@ -19,7 +20,7 @@
 </head>
 <body>
     <!-- 背景层：Swarm Cursor 全屏舒缓散布 + 局部鼠标吸引粒子群 -->
-    <canvas id="swarmCanvas" class="bg-canvas swarm-canvas" aria-hidden="true"></canvas>
+    <canvas id="swarmCanvas" class="bg-canvas" aria-hidden="true"></canvas>
 
     <!-- 自定义指针：Target Cursor（中心准星 + 4 个独立锁定角标） -->
     <div id="targetCursor" class="target-cursor" aria-hidden="true">
@@ -56,14 +57,14 @@
         <!-- 标题（解析出结果后平滑收起，释放一屏空间） -->
         <header class="hero">
             <div class="hero-inner">
-                <h1>X / Twitter 媒体解析</h1>
-                <p class="subtitle">粘贴推文链接，自动提取最高画质渐进式 MP4 与高清原图。</p>
+                <h1>X / Twitter 与 YouTube 媒体解析</h1>
+                <p class="subtitle">粘贴链接，保存推文媒体，或选择 YouTube 画质与音频格式。</p>
             </div>
         </header>
 
         <!-- 核心液态玻璃输入卡片（外层 Canvas 淡紫色 Electric Border + 内部 Siri 液态光晕） -->
         <div class="electric-card-shell" data-electric="true">
-            <section class="glass-card composer" id="composerCard">
+            <section class="glass-card composer">
                 <div class="siri-rim" aria-hidden="true"></div>
                 <div class="specular-layer" aria-hidden="true"></div>
                 <div class="composer-row">
@@ -78,10 +79,10 @@
                             type="url"
                             id="urlInput"
                             class="url-input"
-                            placeholder="粘贴 https://x.com/user/status/... 推文链接"
+                            placeholder="粘贴 X / Twitter 推文或 YouTube 视频链接"
                             autocomplete="off"
                             spellcheck="false"
-                            aria-label="X 或 Twitter 推文链接"
+                            aria-label="X、Twitter 或 YouTube 链接"
                         >
                         <button id="clearBtn" class="ghost-icon-btn cursor-target" type="button" title="清空" aria-label="清空输入" style="display: none;">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -112,7 +113,8 @@
                     <div class="supported-hosts">
                         <span>x.com</span>
                         <span>twitter.com</span>
-                        <span>mobile.x.com</span>
+                        <span>youtube.com</span>
+                        <span>youtu.be</span>
                     </div>
                     <div id="recentHistory" class="recent-history" style="display: none;"></div>
                 </div>
@@ -124,13 +126,13 @@
         <!-- 抽屉外层容器：控制 0fr -> 1fr 缓慢向下展开 -->
         <div id="resultDrawer" class="result-drawer" aria-hidden="true">
             <div class="result-drawer-inner">
-                <div id="resultShell" class="electric-card-shell" data-electric="true">
-                    <section id="resultSection" class="glass-card result-panel" aria-live="polite">
+                <div class="electric-card-shell" data-electric="true">
+                    <section class="glass-card result-panel" aria-live="polite">
                         <div class="siri-rim" aria-hidden="true"></div>
                         <div class="specular-layer" aria-hidden="true"></div>
 
-                        <!-- 推文头部（已移除重复的右上角复制按钮，仅保留统计徽章） -->
-                        <div id="tweetBox" class="tweet-original-box">
+                        <!-- 作者与媒体统计 -->
+                        <div class="tweet-original-box">
                             <div class="tweet-author-row">
                                 <div class="tweet-author-left">
                                     <img id="tweetAvatar" class="tweet-avatar" alt="作者头像" style="display: none;">
@@ -187,9 +189,9 @@
                 <div class="specular-layer" aria-hidden="true"></div>
                 <h3>三步完成保存</h3>
                 <ol class="step-list">
-                    <li><span>1</span>在 X 推文点击分享并复制链接</li>
+                    <li><span>1</span>复制 X 推文或 YouTube 视频分享链接</li>
                     <li><span>2</span>粘贴到上方输入框并点击解析媒体</li>
-                    <li><span>3</span>点击流式下载在当前页直接保存 MP4</li>
+                    <li><span>3</span>按需选择画质或格式，点击下载</li>
                 </ol>
             </article>
 
@@ -197,7 +199,7 @@
                 <div class="siri-rim" aria-hidden="true"></div>
                 <div class="specular-layer" aria-hidden="true"></div>
                 <h3>Apple 快捷指令</h3>
-                <p class="utility-desc">一键添加到 iPhone / Mac 快捷指令，复制 X 链接即可自动保存原画视频到相册。</p>
+                <p class="utility-desc">复制 X 或 YouTube 链接，运行快捷指令将视频或图片保存到相册。</p>
                 <div class="shortcut-actions">
                     <a id="addShortcutBtn" class="star-border-btn primary-star shortcut-btn cursor-target" href="#shortcut" rel="noopener noreferrer">
                         <span class="star-inner">
@@ -225,7 +227,7 @@
                     </svg>
                 </button>
             </div>
-            <p class="modal-desc">苹果 iOS 15+ 要求通过 iCloud 分享链接一键添加。可在下方立即唤起快捷指令 App 创建，或在 <code>.env</code> 填入 <code>IOS_SHORTCUT_URL</code> 后实现点击直跳。</p>
+            <p class="modal-desc">复制接口地址，在快捷指令中拼接经过 URL 编码的剪贴板链接，获取 URL 内容后保存到相册。也可以下载模板，部分设备可能无法导入。</p>
             <div class="api-pill modal-api">
                 <code id="shortcutApiUrl">/download?url=</code>
                 <button id="copyShortcutApiBtn" class="ghost-pill-btn compact cursor-target" type="button">复制接口</button>
@@ -242,7 +244,7 @@
     </div>
 
     <footer class="footer">
-        <p>XVideo · 本地流式代理下载 · 无需登录</p>
+        <p>XVideo · X / Twitter 与 YouTube 媒体下载</p>
     </footer>
 
     <div id="toast" class="glass-toast" role="status" aria-live="polite"></div>

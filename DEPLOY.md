@@ -1,130 +1,36 @@
-# XVideo 服务器部署指南
+# Web 与 API 部署
 
-## 服务架构
+[Compose 配置](docker-compose.yml) 只启动 `api` 服务。宿主机端口为 `58080`，容器内部为 `8080`。本地 Python 运行、配置字段和接口见 [README](README.md)。
 
-XVideo 基于 Docker 容器化部署，提供：
-- Web 网站界面
-- API 服务（供 iOS 快捷指令调用）
+## 在服务器上启动
 
-## 快速部署
-
-### 1. 准备 .env 文件
+准备 Docker 和 `docker compose`。在项目根目录执行以下命令。首次部署时按需编辑 `.env`，已有配置会保留。
 
 ```bash
-# .env 文件配置示例
-TWITTER_COOKIE=auth_token=xxx; ct0=xxx; twid=xxx
-LOG_LEVEL=INFO
-```
-
-### 2. 部署方式一：自动部署脚本
-
-```bash
-# 使用自动部署脚本
-./scripts/deploy.sh root@your-server.com
-```
-
-### 3. 部署方式二：手动部署
-
-```bash
-# 1. 上传文件到服务器
-scp -r . root@your-server.com:/opt/xvideo/
-
-# 2. SSH 登录服务器
-ssh root@your-server.com
-
-# 3. 进入项目目录
-cd /opt/xvideo
-
-# 4. 启动服务
-docker compose up -d
-```
-
-## 服务管理
-
-```bash
-# 查看日志
-docker compose logs -f
-
-# 重启服务
-docker compose restart
-
-# 停止服务
-docker compose down
-
-# 查看状态
+test -f .env || cp .env.example .env
+docker compose config --quiet
+docker compose up -d --build
 docker compose ps
+curl -f http://127.0.0.1:58080/health
 ```
 
-## 访问地址
+通过 `http://服务器地址:58080/` 打开网页。默认端口映射允许从其他主机连接。服务没有内置用户认证，请根据使用范围限制访问。容器从 `.env` 注入环境变量，不会自动挂载宿主机文件或浏览器配置。使用文件路径时需确保容器内的运行用户能够访问。
 
-服务启动后，可通过以下方式访问：
+- 查看日志用 `docker compose logs -f api`。
+- 修改 `.env` 后用 `docker compose up -d --force-recreate api` 重新加载。更新代码或依赖后用 `docker compose up -d --build`。
+- 停止并删除容器用 `docker compose down`。重建或停止前请等待下载结束，任务不跨进程保存。
+- 容器健康检查由 [Dockerfile](Dockerfile) 定义。健康检查不会访问 X 或 YouTube。
 
-| 类型 | 地址 |
-|------|------|
-| Web 网站 | `http://你的服务器IP:58080/` |
-| API 接口 | `http://你的服务器IP:58080/extract?url=链接` |
-| 健康检查 | `http://你的服务器IP:58080/health` |
+## 通过 SSH 部署
 
-## API 端点
+可选的 [部署脚本](scripts/deploy.sh) 需要本地有 SSH 和 rsync，远端已安装 rsync、Docker 及 Compose，登录用户可使用 Docker 和 sudo。运行 `./scripts/deploy.sh user@server` 会创建或更新 `/opt/xvideo`，上传应用和部署文件，并执行构建与启动。
 
-| 端点 | 说明 |
-|------|------|
-| `GET /` | Web 网站首页（待实现） |
-| `GET /health` | 健康检查 |
-| `GET /extract?url=链接` | 提取视频/图片 |
-| `POST /parse` | 解析视频 (JSON Body) |
+**脚本会把本地 `.env` 同步到服务器，覆盖远端同名文件。** 如果服务器应保留独立配置，请使用上面的服务器本地部署方式。脚本不删除远端多余文件，也不会启用 Nginx。启动后按上面的健康检查命令验证。
 
-## iOS 快捷指令配置
+## 同机 Nginx 反向代理
 
-快捷指令 API 地址：
-```
-http://你的服务器IP:58080/extract?url=
-```
+[nginx.conf](nginx.conf) 假设 Nginx 在宿主机运行并连接 `127.0.0.1:58080`。若上游是直接运行的 Python 服务，将两个 `proxy_pass` 改为实际监听地址。替换域名、证书和私钥路径，将示例放在 Nginx 的 `http {}` 上下文中。使用 `nginx -t` 验证后再加载。
 
-## 防火墙配置
+`/download` 和 `/api/ytb/file/` 的响应关闭代理缓冲，读取超时为 300 秒。同步请求可能需要等待服务端合并文件，大文件可使用 [异步任务接口](README.md)。
 
-```bash
-# 开放 58080 端口
-ufw allow 58080/tcp
-```
-
-## HTTPS 配置（iOS 快捷指令必需）
-
-iOS 快捷指令要求使用 HTTPS，推荐使用 Nginx 反向代理 + Let's Encrypt 证书。
-
-### 使用 Nginx 反向代理
-
-1. 安装 Nginx 和 Certbot：
-```bash
-apt update
-apt install nginx certbot python3-certbot-nginx
-```
-
-2. 配置 Nginx（`/etc/nginx/sites-available/xvideo`）：
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    location / {
-        proxy_pass http://localhost:58080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-3. 启用配置并获取 SSL 证书：
-```bash
-ln -s /etc/nginx/sites-available/xvideo /etc/nginx/sites-enabled/
-nginx -t
-systemctl reload nginx
-certbot --nginx -d your-domain.com
-```
-
-4. 更新快捷指令 URL 为：
-```
-https://your-domain.com/extract?url=
-```
+如果只通过同机 Nginx 提供访问，将 Compose 的端口映射改为 `127.0.0.1:58080:8080` 并重新创建容器。确认只有可信代理可以连接应用且代理覆盖客户端 IP 头后，才可开启 `TRUST_PROXY`。此选项只影响限流使用的客户端 IP。
