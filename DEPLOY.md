@@ -38,7 +38,7 @@ curl -f http://127.0.0.1:58080/health
   - 修改 `.env` 后重载：`docker compose up -d --force-recreate api`
   - 停止并删除容器：`docker compose down`（重建或停止前请等待下载结束，任务不跨进程保存）
 
-通过 `http://服务器地址:58080/` 打开网页。默认端口映射允许从其他主机连接。服务没有内置用户认证，请根据使用范围限制访问。容器健康检查由 [Dockerfile](Dockerfile) 定义，健康检查不会访问 X 或 YouTube。
+通过反向代理访问你的域名，或在本机通过 `http://127.0.0.1:58080/` 访问。`docker-compose.yml` 默认仅监听 `127.0.0.1:58080` 并开启 `TRUST_PROXY=true`（供反代透传真实客户端 IP），同时服务端在流式下载响应中自动下发 `X-Accel-Buffering: no`。若需直接通过服务器 IP 访问，将端口改为 `"58080:8080"` 并将 `TRUST_PROXY` 设为 `false`。容器健康检查由 [Dockerfile](Dockerfile) 定义，健康检查不会访问 X 或 YouTube。
 
 ## 方式二：源码本地构建或 SSH 同步部署
 

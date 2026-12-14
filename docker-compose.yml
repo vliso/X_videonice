@@ -4,12 +4,13 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "58080:8080"
+      - "127.0.0.1:58080:8080"
     env_file:
       - path: .env
         required: false
     environment:
       - TZ=Asia/Shanghai
+      - TRUST_PROXY=true
     logging:
       driver: "json-file"
       options:

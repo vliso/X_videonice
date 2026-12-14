@@ -79,6 +79,7 @@ async def _stream_file(request: Request, path: Path, disposition: str, content_t
         'Content-Disposition': disposition,
         'Content-Type': content_type,
         'Content-Length': str(path.stat().st_size),
+        'X-Accel-Buffering': 'no',
     })
     await response.prepare(request)
     with path.open('rb') as file:
@@ -593,6 +594,7 @@ class VideoAPI:
                         resp_headers = {
                             'Content-Disposition': disposition,
                             'Content-Type': upstream.headers.get('Content-Type', default_mime),
+                            'X-Accel-Buffering': 'no',
                         }
                         if upstream.headers.get('Content-Length'):
                             resp_headers['Content-Length'] = upstream.headers['Content-Length']

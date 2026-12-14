@@ -41,7 +41,8 @@ def test_local_document_links_exist():
 
 def test_deployment_examples_match_compose_port():
     compose = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
-    host_port, container_port = re.search(r'"(\d+):(\d+)"', compose).groups()
+    host_port, container_port = re.search(r'"(?:127\.0\.0\.1:)?(\d+):(\d+)"', compose).groups()
+    assert 'TRUST_PROXY=true' in compose
     dockerfile = (ROOT / 'Dockerfile').read_text(encoding='utf-8')
     assert f'EXPOSE {container_port}' in dockerfile
     assert f'http://localhost:{container_port}/health' in dockerfile
