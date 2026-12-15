@@ -13,8 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -u 1000 appuser \
-    && chown -R appuser:appuser /app
+    && groupadd -g 1000 appuser \
+    && useradd -m -u 1000 -g 1000 appuser \
+    && chown -R 1000:1000 /app
 
 # --link 独立层复制 Node.js，应用代码更新时客户端无需重复下载 Node 层
 COPY --link --from=node /usr/local/bin/node /usr/local/bin/node
@@ -24,11 +25,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # .dockerignore 限制构建上下文，运行时配置通过环境变量或 .env 注入
-COPY --link --chown=appuser:appuser server.py config.py bot.py ./
-COPY --link --chown=appuser:appuser handlers/ handlers/
-COPY --link --chown=appuser:appuser utils/ utils/
-COPY --link --chown=appuser:appuser static/ static/
-COPY --link --chown=appuser:appuser extension/ extension/
+COPY --link --chown=1000:1000 server.py config.py bot.py ./
+COPY --link --chown=1000:1000 handlers/ handlers/
+COPY --link --chown=1000:1000 utils/ utils/
+COPY --link --chown=1000:1000 static/ static/
+COPY --link --chown=1000:1000 extension/ extension/
 
 # 切换到非 root 用户
 USER appuser

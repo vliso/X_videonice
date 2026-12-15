@@ -12,6 +12,8 @@
 !static/*.html
 !static/*.css
 !static/*.js
+!extension/
+!extension/**
 **/__pycache__/
 **/*.pyc
 **/.DS_Store
