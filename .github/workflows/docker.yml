@@ -51,7 +51,7 @@ jobs:
             --cache-to type=gha,scope=${{ matrix.platform }},mode=max \
             -t xvideo-smoke .
 
-          docker run -d --name smoke -p 18080:8080 xvideo-smoke
+          docker run -d --name smoke -p 18080:4202 xvideo-smoke
           trap 'docker logs smoke || true; docker rm -f smoke || true' EXIT
 
           READY=0

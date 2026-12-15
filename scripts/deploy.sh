@@ -23,5 +23,5 @@ rsync -av --exclude '__pycache__' --exclude '.DS_Store' --exclude '*.pyc' \
 ssh "$server" "cd '$remote_dir' && docker compose up -d --build && docker compose ps"
 
 echo "远端目录为 $server:$remote_dir"
-echo '请在服务器上运行 curl -f http://127.0.0.1:58080/health 检查服务。'
+echo '请在服务器上运行 curl -f http://127.0.0.1:4202/health 检查服务。'
 echo "查看日志请运行 ssh $server 'cd $remote_dir && docker compose logs -f api'"

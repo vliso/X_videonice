@@ -4,7 +4,7 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "127.0.0.1:58080:8080"
+      - "127.0.0.1:4202:4202"
     env_file:
       - path: .env
         required: false

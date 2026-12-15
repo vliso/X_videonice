@@ -751,7 +751,7 @@ def main():
     os.chdir(Path(__file__).resolve().parent)
     parser = argparse.ArgumentParser(description="X / YouTube 视频与媒体解析 API 服务")
     parser.add_argument('--host', default='0.0.0.0', help='监听地址')
-    parser.add_argument('--port', type=int, default=8080, help='监听端口')
+    parser.add_argument('--port', type=int, default=4202, help='监听端口')
     args = parser.parse_args()
 
     config = Config()

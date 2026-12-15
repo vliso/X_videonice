@@ -11,7 +11,7 @@ XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页
 服务器或本机安装 Docker 后，无需克隆源码或现场构建，直接拉取 GHCR 预构建多架构镜像（`amd64` / `arm64`）即可运行：
 
 ```bash
-docker run -d --name xvideo --restart unless-stopped -p 58080:8080 ghcr.io/vliso/x_videonice:latest
+docker run -d --name xvideo --restart unless-stopped -p 4202:4202 ghcr.io/vliso/x_videonice:latest
 ```
 
 Compose 一键升级、私有镜像登录与 Nginx 反向代理配置见 [部署指南](DEPLOY.md)。
@@ -37,7 +37,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe server.py --host 127.0.0.1
 ```
 
-打开 `http://127.0.0.1:8080/`。省略 `--host` 时监听 `0.0.0.0`，可用 `--port` 修改端口。纯 Web 模式使用默认配置即可启动。运行机器需要能访问相关平台和媒体源。音视频合并与 MP3 转换优先使用系统 FFmpeg，找不到时尝试 `imageio-ffmpeg`。
+打开 `http://127.0.0.1:4202/`。省略 `--host` 时监听 `0.0.0.0`，可用 `--port` 修改端口。纯 Web 模式使用默认配置即可启动。运行机器需要能访问相关平台和媒体源。音视频合并与 MP3 转换优先使用系统 FFmpeg，找不到时尝试 `imageio-ffmpeg`。
 
 ## 配置
 
@@ -95,7 +95,7 @@ python scripts/download_x_video.py 'https://x.com/user/status/123456789' -o ./do
 ### 解析与下载
 
 ```bash
-base='http://127.0.0.1:8080'
+base='http://127.0.0.1:4202'
 url='https://x.com/user/status/123456789'
 curl -fsSG "$base/extract" --data-urlencode "url=$url"
 curl -fG -OJ "$base/download" --data-urlencode "url=$url" --data-urlencode 'index=0'
