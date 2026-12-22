@@ -7,6 +7,7 @@ X / YouTube 视频与全媒体下载服务
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import logging
 import os
@@ -25,7 +26,11 @@ from aiohttp.web import Request, Response
 
 from config import Config
 from handlers.link_handler import LinkHandler
-from handlers.youtube_handler import YouTubeHandler
+from handlers.youtube_handler import (
+    DownloadCancelledError,
+    DownloadLimitExceededError,
+    YouTubeHandler,
+)
 from utils.validators import detect_platform, is_youtube_url
 
 # 静态文件目录
@@ -56,6 +61,8 @@ _TASK_ID_RE = re.compile(r'^[a-f0-9]{32}$')
 
 HTTP_SESSION_KEY = web.AppKey('http_session', aiohttp.ClientSession)
 VIDEO_API_KEY = web.AppKey('video_api', object)
+CLEANUP_TASK_KEY = web.AppKey('cleanup_task', asyncio.Task)
+CLEANUP_INTERVAL_SECONDS = 60
 
 USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -304,6 +311,20 @@ class VideoAPI:
             logger.error(f"提取失败: {e}", exc_info=True)
             return web.json_response({'error': '服务端提取失败，请稍后重试'}, status=500)
 
+    def _check_youtube_preflight(self, url: str, format_id: str) -> str | None:
+        cached = self._cached_content(url) or {}
+        media_list = cached.get('media') or []
+        duration = media_list[0].get('duration') if media_list else None
+        selected = next((
+            fmt for fmt in cached.get('formats') or []
+            if fmt.get('id') == format_id
+        ), None)
+        est_bytes = selected.get('filesize') if isinstance(selected, dict) else None
+        return self.ytb_handler.check_preflight_limits(
+            duration=duration,
+            estimated_bytes=est_bytes,
+        )
+
     async def _start_youtube_task(self, url: str, format_id: str):
         cached = self._cached_content(url) or {}
         selector = next((
@@ -326,10 +347,23 @@ class VideoAPI:
         if not url or not is_youtube_url(url):
             return web.json_response({'error': '请输入有效的 YouTube 视频链接'}, status=400)
 
+        limit_err = self._check_youtube_preflight(url, format_id)
+        if limit_err:
+            return web.json_response({'error': limit_err}, status=413)
+
         task_id, future = await self._start_youtube_task(url, format_id)
         # 异步调用方通过状态接口获取失败原因。读取异常以避免重复的事件循环告警。
         future.add_done_callback(lambda done: None if done.cancelled() else done.exception())
         return web.json_response({'success': True, 'task_id': task_id})
+
+    async def ytb_cancel_download(self, request: Request) -> Response:
+        """主动取消进行中或排队中的 YouTube 下载任务并立即清理临时文件（POST /api/ytb/cancel/{task_id}）"""
+        task_id = request.match_info.get('task_id', '').strip()
+        if not _TASK_ID_RE.match(task_id):
+            return web.json_response({'error': '无效的任务 ID'}, status=400)
+
+        cancelled = self.ytb_handler.cancel_task(task_id)
+        return web.json_response({'success': True, 'cancelled': cancelled})
 
     async def ytb_task_status(self, request: Request) -> Response:
         """查询 YouTube 本地代理下载进度（GET /api/ytb/status/{task_id}）"""
@@ -612,6 +646,9 @@ class VideoAPI:
         # YouTube 同步流式下载分支（兼容 Apple 快捷指令、curl 与直接链接调用）
         if platform == 'youtube':
             format_id = request.query.get('format_id', 'best').strip() or 'best'
+            limit_err = self._check_youtube_preflight(url, format_id)
+            if limit_err:
+                return web.Response(text=limit_err, status=413)
             task_id, fut = await self._start_youtube_task(url, format_id)
             try:
                 done_task = await fut
@@ -620,6 +657,10 @@ class VideoAPI:
                     return web.Response(text='下载失败：未找到媒体文件', status=500)
 
                 return await _stream_youtube_file(request, done_task)
+            except DownloadLimitExceededError as e:
+                return web.Response(text=str(e), status=413)
+            except DownloadCancelledError:
+                return web.Response(text='已取消下载', status=499)
             except Exception as e:
                 logger.error(f"YouTube 同步流式下载失败: {e}")
                 return web.Response(text=str(e) or 'YouTube 下载失败，请稍后重试', status=502)
@@ -659,18 +700,30 @@ class VideoAPI:
                     'User-Agent': USER_AGENT,
                     'Referer': 'https://x.com/',
                 }
+                max_bytes = self.ytb_handler.max_download_bytes
                 async with session.get(direct_url, headers=headers, proxy=proxy, timeout=timeout) as upstream:
                     if upstream.status == 200:
+                        raw_cl = upstream.headers.get('Content-Length')
+                        if max_bytes > 0 and raw_cl and raw_cl.isdigit() and int(raw_cl) > max_bytes:
+                            return web.Response(
+                                text=f'媒体体积超过服务器限制（上限 {self.config.max_download_size_mb} MB）',
+                                status=413,
+                            )
                         resp_headers = {
                             'Content-Disposition': disposition,
                             'Content-Type': upstream.headers.get('Content-Type', default_mime),
                             'X-Accel-Buffering': 'no',
                         }
-                        if upstream.headers.get('Content-Length'):
-                            resp_headers['Content-Length'] = upstream.headers['Content-Length']
+                        if raw_cl:
+                            resp_headers['Content-Length'] = raw_cl
                         stream_resp = web.StreamResponse(status=200, headers=resp_headers)
                         await stream_resp.prepare(request)
+                        transferred = 0
                         async for chunk in upstream.content.iter_chunked(65536):
+                            transferred += len(chunk)
+                            if max_bytes > 0 and transferred > max_bytes:
+                                logger.warning(f"流式代理下载超过体积上限 ({self.config.max_download_size_mb} MB)，已中止")
+                                break
                             await stream_resp.write(chunk)
                         await stream_resp.write_eof()
                         return stream_resp
@@ -742,12 +795,37 @@ def create_rate_limit_middleware(limit_per_minute: int, trust_proxy: bool = Fals
     return rate_limit_middleware
 
 
+async def _periodic_cleanup_loop(api: VideoAPI, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:
+    """后台定时清理超时未领取的孤儿临时目录，避免无人访问时占盘"""
+    try:
+        while True:
+            await asyncio.sleep(interval)
+            cleaned = api.ytb_handler.cleanup_expired_tasks()
+            if cleaned:
+                logger.info(f"后台定时清理已移除 {cleaned} 个过期下载任务")
+    except asyncio.CancelledError:
+        return
+
+
 async def _init_http_session(app: web.Application) -> None:
     connector = aiohttp.TCPConnector(limit=50, ttl_dns_cache=300)
     app[HTTP_SESSION_KEY] = aiohttp.ClientSession(connector=connector)
+    api = app.get(VIDEO_API_KEY)
+    if isinstance(api, VideoAPI):
+        removed = api.ytb_handler.cleanup_stale_temp_dirs()
+        if removed:
+            logger.info(f"启动时已清理 {removed} 个历史残留临时目录")
+        app[CLEANUP_TASK_KEY] = asyncio.create_task(_periodic_cleanup_loop(api))
 
 
 async def _close_http_session(app: web.Application) -> None:
+    cleanup_task = app.get(CLEANUP_TASK_KEY)
+    if cleanup_task and not cleanup_task.done():
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
     session = app.get(HTTP_SESSION_KEY)
     if session and not session.closed:
         await session.close()
@@ -777,6 +855,7 @@ def create_app(config: Config | None = None) -> web.Application:
     app.router.add_get('/health', api.health)
     app.router.add_get('/download', api.download)
     app.router.add_post('/api/ytb/download', api.ytb_start_download)
+    app.router.add_post('/api/ytb/cancel/{task_id}', api.ytb_cancel_download)
     app.router.add_get('/api/ytb/status/{task_id}', api.ytb_task_status)
     app.router.add_get('/api/ytb/file/{task_id}', api.ytb_task_file)
     app.router.add_get('/media-proxy', api.media_proxy)

@@ -37,6 +37,40 @@ let mediaDownloads = [];
 let iosShortcutUrl = '';
 let toastTimer = null;
 let renderGeneration = 0;
+const activeCancelHooks = new Set();
+const activeYouTubeTasks = new Set();
+
+function notifyCancelServerTask(taskId) {
+    if (!taskId) return;
+    activeYouTubeTasks.delete(taskId);
+    try {
+        fetch(`/api/ytb/cancel/${encodeURIComponent(taskId)}`, {
+            method: 'POST',
+            keepalive: true,
+        }).catch(() => {});
+    } catch {
+        // 忽略页面卸载期间的网络异常
+    }
+}
+
+function cancelAllActiveDownloads(silent = true) {
+    for (const cancelFn of Array.from(activeCancelHooks)) {
+        try {
+            cancelFn(silent);
+        } catch {
+            // 忽略单个任务取消异常
+        }
+    }
+    for (const tid of Array.from(activeYouTubeTasks)) {
+        notifyCancelServerTask(tid);
+    }
+}
+
+window.addEventListener('pagehide', () => {
+    for (const tid of Array.from(activeYouTubeTasks)) {
+        notifyCancelServerTask(tid);
+    }
+});
 
 const ARC_CIRCUMFERENCE = 2 * Math.PI * 9; // r=9 -> 56.5487
 
@@ -314,6 +348,7 @@ function openResultDrawer() {
 }
 
 function renderFullResult(data) {
+    cancelAllActiveDownloads(true);
     renderGeneration += 1;
     const gen = renderGeneration;
 
@@ -604,7 +639,7 @@ function createMediaTile(item, gen) {
         }
     }
 
-    async function streamResponseToSave(resp, fallbackBase, fallbackExt) {
+    async function streamResponseToSave(resp, fallbackBase, fallbackExt, signal = null) {
         if (!resp.ok) {
             const errText = await resp.text().catch(() => '');
             throw new Error(errText || `下载失败 (${resp.status})`);
@@ -622,18 +657,32 @@ function createMediaTile(item, gen) {
             const reader = resp.body.getReader();
             const chunks = [];
             let received = 0;
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                chunks.push(value);
-                received += value.byteLength;
-                if (totalBytes > 0) {
-                    const ratio = received / totalBytes;
-                    const prefix = isYouTube ? '保存中' : '下载中';
-                    setTileStatus('loading', `${prefix} ${Math.min(99, Math.round(ratio * 100))}%`, ratio);
-                } else {
-                    setTileStatus('loading', `传输中 ${(received / (1024 * 1024)).toFixed(1)} MB`, null);
+            try {
+                while (true) {
+                    if (signal?.aborted) {
+                        const abortErr = new Error('已取消下载');
+                        abortErr.name = 'AbortError';
+                        throw abortErr;
+                    }
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    chunks.push(value);
+                    received += value.byteLength;
+                    if (totalBytes > 0) {
+                        const ratio = received / totalBytes;
+                        const prefix = isYouTube ? '保存中' : '下载中';
+                        setTileStatus('loading', `${prefix} ${Math.min(99, Math.round(ratio * 100))}% · 点击取消`, ratio);
+                    } else {
+                        setTileStatus('loading', `传输中 ${(received / (1024 * 1024)).toFixed(1)} MB · 点击取消`, null);
+                    }
                 }
+            } catch (err) {
+                try {
+                    await reader.cancel();
+                } catch {
+                    // 忽略流关闭异常
+                }
+                throw err;
             }
             blob = new Blob(chunks, { type: resp.headers.get('Content-Type') || 'application/octet-stream' });
         } else {
@@ -652,8 +701,28 @@ function createMediaTile(item, gen) {
         return filename;
     }
 
-    async function startYouTubeProxyDownload() {
-        setTileStatus('loading', '连接代理...', null);
+    let activeController = null;
+    let activeTaskId = null;
+    let cancelledByUser = false;
+
+    function cancelCurrentDownload(silent = false) {
+        if (!downloading) return;
+        cancelledByUser = true;
+        if (activeTaskId) {
+            notifyCancelServerTask(activeTaskId);
+            activeTaskId = null;
+        }
+        if (activeController) {
+            activeController.abort();
+        }
+        if (!silent && gen === renderGeneration) {
+            setTileStatus('idle', idleActionLabel);
+            showToast('已取消下载');
+        }
+    }
+
+    async function startYouTubeProxyDownload(signal) {
+        setTileStatus('loading', '连接中 · 点击取消', null);
         const formatId = selectedFormat ? selectedFormat.id : 'best';
         const targetExt = selectedFormat ? selectedFormat.ext : 'mp4';
         const isAudio = selectedFormat?.kind === 'audio';
@@ -665,33 +734,42 @@ function createMediaTile(item, gen) {
                 url: currentTweet?.original_url || item.url,
                 format_id: formatId,
             }),
+            signal,
         });
         const startData = await startResp.json().catch(() => ({}));
         if (!startResp.ok || !startData.task_id) {
-            throw new Error(startData.error || '启动本地代理下载任务失败');
+            throw new Error(startData.error || '启动下载任务失败');
         }
 
         const taskId = startData.task_id;
+        activeTaskId = taskId;
+        activeYouTubeTasks.add(taskId);
         let pollFailures = 0;
-        while (gen === renderGeneration) {
+        while (gen === renderGeneration && !signal.aborted) {
             await sleep(650 * (1 + pollFailures));
-            if (gen !== renderGeneration) break;
+            if (gen !== renderGeneration || signal.aborted) break;
             let stResp, st;
             try {
-                stResp = await fetch('/api/ytb/status/' + taskId, { cache: 'no-store' });
+                stResp = await fetch('/api/ytb/status/' + taskId, { cache: 'no-store', signal });
                 if (stResp.status >= 500) throw new Error();
                 st = await stResp.json();
                 if (stResp.ok && !st.status) throw new Error();
                 pollFailures = 0;
-            } catch {
+            } catch (err) {
+                if (err?.name === 'AbortError' || signal.aborted) throw err;
                 if (++pollFailures > 3) throw new Error('无法查询下载进度，请检查服务连接');
-                setTileStatus('loading', '重新查询进度…');
+                setTileStatus('loading', '重新查询进度 · 点击取消');
                 continue;
             }
             if (!stResp.ok) {
                 throw new Error(st.error || '查询下载进度失败');
             }
 
+            if (st.status === 'cancelled') {
+                const abortErr = new Error('已取消下载');
+                abortErr.name = 'AbortError';
+                throw abortErr;
+            }
             if (st.status === 'error') {
                 throw new Error(st.error || 'YouTube 下载失败');
             }
@@ -703,53 +781,69 @@ function createMediaTile(item, gen) {
             const spd = st.speed ? ` · ${st.speed}` : '';
 
             if (st.phase === 'downloading_video') {
-                setTileStatus('loading', `拉取视频 ${Math.round(pct)}%${spd}`, (pct / 100) * 0.84);
+                setTileStatus('loading', `拉取视频 ${Math.round(pct)}%${spd} · 取消`, (pct / 100) * 0.84);
             } else if (st.phase === 'downloading_audio') {
                 if (isAudio) {
-                    setTileStatus('loading', `拉取音频 ${Math.round(pct)}%${spd}`, pct / 100);
+                    setTileStatus('loading', `拉取音频 ${Math.round(pct)}%${spd} · 取消`, pct / 100);
                 } else {
-                    setTileStatus('loading', `拉取音频 ${Math.round(pct)}%`, 0.84 + (pct / 100) * 0.14);
+                    setTileStatus('loading', `拉取音频 ${Math.round(pct)}% · 取消`, 0.84 + (pct / 100) * 0.14);
                 }
             } else if (st.phase === 'merging') {
-                setTileStatus('loading', '合并音视频...', null);
+                setTileStatus('loading', '合并音视频 · 点击取消', null);
             } else if (st.phase === 'extracting_audio') {
-                setTileStatus('loading', '提取 MP3...', null);
+                setTileStatus('loading', '提取 MP3 · 点击取消', null);
             } else if (st.phase === 'retrying') {
-                setTileStatus('loading', '正在重试下载…', null);
+                setTileStatus('loading', '正在重试 · 点击取消', null);
             } else {
-                setTileStatus('loading', '解析轨道...', null);
+                setTileStatus('loading', '解析轨道 · 点击取消', null);
             }
         }
 
-        if (gen !== renderGeneration) {
-            throw new Error('已取消旧任务');
+        if (gen !== renderGeneration || signal.aborted) {
+            notifyCancelServerTask(taskId);
+            const abortErr = new Error('已取消下载');
+            abortErr.name = 'AbortError';
+            throw abortErr;
         }
 
-        const fileResp = await fetch(`/api/ytb/file/${taskId}`);
+        const fileResp = await fetch(`/api/ytb/file/${taskId}`, { signal });
+        activeYouTubeTasks.delete(taskId);
+        activeTaskId = null;
         return streamResponseToSave(
             fileResp,
             currentTweet?.title || currentTweet?.author_name || 'youtube_video',
-            targetExt
+            targetExt,
+            signal
         );
     }
 
     async function startDownload() {
-        if (downloading) return false;
+        if (downloading) {
+            cancelCurrentDownload(false);
+            return false;
+        }
         downloading = true;
-        dlBtn.disabled = true;
+        cancelledByUser = false;
+        activeController = new AbortController();
+        activeTaskId = null;
+        activeCancelHooks.add(cancelCurrentDownload);
+        dlBtn.classList.add('is-downloading');
+        dlBtn.title = '点击取消下载';
+        dlBtn.setAttribute('aria-label', '点击取消下载');
         if (formatTriggerBtn) formatTriggerBtn.disabled = true;
 
         try {
             let filename;
             if (isYouTube) {
-                filename = await startYouTubeProxyDownload();
+                filename = await startYouTubeProxyDownload(activeController.signal);
             } else {
-                setTileStatus('loading', '连接中...', null);
-                const resp = await fetch(item.download_url);
+                setTileStatus('loading', '连接中 · 点击取消', null);
+                const resp = await fetch(item.download_url, { signal: activeController.signal });
                 filename = await streamResponseToSave(
                     resp,
                     `${currentTweet?.author_handle || 'xvideo'}_${item.index + 1}`,
-                    item.ext
+                    item.ext,
+                    activeController.signal
                 );
             }
 
@@ -758,15 +852,28 @@ function createMediaTile(item, gen) {
             resetTimer = setTimeout(() => setTileStatus('idle', idleActionLabel), 3000);
             return true;
         } catch (err) {
-            if (gen === renderGeneration) {
+            const isAbort = cancelledByUser || err?.name === 'AbortError';
+            if (isAbort) {
+                if (gen === renderGeneration) {
+                    setTileStatus('idle', idleActionLabel);
+                }
+            } else if (gen === renderGeneration) {
                 setTileStatus('error', '下载失败');
                 showToast(err.message || '下载失败，请稍后重试');
                 resetTimer = setTimeout(() => setTileStatus('idle', idleActionLabel), 2600);
             }
             return false;
         } finally {
+            if (activeTaskId) {
+                activeYouTubeTasks.delete(activeTaskId);
+                activeTaskId = null;
+            }
+            activeCancelHooks.delete(cancelCurrentDownload);
+            activeController = null;
             downloading = false;
-            dlBtn.disabled = false;
+            dlBtn.classList.remove('is-downloading');
+            dlBtn.removeAttribute('title');
+            dlBtn.removeAttribute('aria-label');
             if (formatTriggerBtn) formatTriggerBtn.disabled = false;
         }
     }

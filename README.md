@@ -1,4 +1,4 @@
-# XVideo (`v1.0.0`)
+# XVideo (`v1.0.1`)
 
 XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页和 HTTP API 共用 [server.py](server.py)（默认统一监听 `4202` 端口），支持自动化静态资源防缓存与主流搜索引擎 SEO 适配。另有独立的 X 视频命令行工具和 Telegram Bot。版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -46,8 +46,9 @@ py -3.12 -m venv .venv
 | 用途 | 字段与行为 |
 | --- | --- |
 | 日志 | `LOG_LEVEL` 控制服务和 Bot 的日志级别。 |
-| 限流 | `RATE_LIMIT_PER_MINUTE` 是每个客户端 IP 的 60 秒滑动窗口额度，最小为 1。`/extract`、`/parse` 和 `/api/ytb/download` 共享额度，超限返回 429。`/download` 不计入该额度。 |
+| 限流 | `RATE_LIMIT_PER_MINUTE` 是每个客户端 IP 的 60 秒滑动窗口额度，最小为 1。`/extract`、`/parse` 和 `/api/ytb/download` 共享额度，超限返回 429。`/download` 与 `/api/ytb/cancel/{task_id}` 不计入该额度。 |
 | 反向代理 | `TRUST_PROXY` 控制限流是否读取转发的客户端 IP。只有可信反向代理能连接应用时才开启。 |
+| 下载保护 | `MAX_VIDEO_DURATION_SECONDS`（默认 3600 秒）与 `MAX_DOWNLOAD_SIZE_MB`（默认 500 MB）用于限制单次下载的视频时长与体积，超限返回 413 并中止下载；填 `0` 关闭限制。 |
 | 出站代理 | `PROXY_URL` 供解析、封面和下载请求共用。留空时查找环境变量或系统静态代理。容器中的回环地址指向容器自身。 |
 | 可选凭证 | X 使用 `TWITTER_COOKIE`。YouTube 相关字段为 `YOUTUBE_COOKIE_FILE`、`YOUTUBE_COOKIE` 和 `YOUTUBE_COOKIES_FROM_BROWSER`。请勿提交凭证、发布含凭证的日志或向不可信用户开放已配置凭证的服务。 |
 | Apple 快捷指令 | `IOS_SHORTCUT_URL` 会公开给网页。留空时显示手动设置引导。 |
@@ -82,7 +83,8 @@ python scripts/download_x_video.py 'https://x.com/user/status/123456789' -o ./do
 | `GET /extract` | 传入 `url`，返回正文、作者、媒体数组及可用格式。 |
 | `POST /parse` | 传入 `url`，返回 `success`、`platform` 和单视频 `data`。YouTube 的 `data.url` 为观看页，`data.formats` 为格式列表。 |
 | `GET /download` | 传入 `url`，返回文件。X 可加 `index`，从 0 开始。YouTube 可加 `format_id`，默认为 `best`。 |
-| `POST /api/ytb/download` | 传入 YouTube `url` 和可选的 `format_id`，返回 `success`、`task_id`。 |
+| `POST /api/ytb/download` | 传入 YouTube `url` 和可选的 `format_id`，返回 `success`、`task_id`；超限时返回 413。 |
+| `POST /api/ytb/cancel/{task_id}` | 主动取消进行中或排队中的 YouTube 下载任务并立即清理临时目录。 |
 | `GET /api/ytb/status/{task_id}` | 查询 `status`、`phase`、`percent`、`speed`、字节数和 `error` 等。 |
 | `GET /api/ytb/file/{task_id}` | 领取已完成的文件，尚未完成返回 409，找不到任务或文件返回 404。 |
 | `GET /media-proxy` | 传入 `url`，代理允许域名中的图片或封面，单个响应上限 15 MiB。 |

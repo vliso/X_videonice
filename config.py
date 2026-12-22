@@ -24,6 +24,8 @@ class Config(BaseSettings):
     youtube_cookies_from_browser: str = ""  # 从本地浏览器读取 Cookie（如 chrome / safari）
     ios_shortcut_url: str = ""  # Apple 快捷指令 iCloud 分享链接（https://www.icloud.com/shortcuts/...）
     trust_proxy: bool = False  # 仅在部署于可信反向代理（如 Nginx）后时开启
+    max_video_duration_seconds: int = 3600  # 单视频最大允许下载时长（秒），0 表示不限制
+    max_download_size_mb: int = 500  # 单次下载最大允许体积（MiB），0 表示不限制
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -36,6 +38,13 @@ class Config(BaseSettings):
     def validate_rate_limit(cls, v: int) -> int:
         if v < 1:
             raise ValueError("rate_limit_per_minute must be at least 1")
+        return v
+
+    @field_validator("max_video_duration_seconds", "max_download_size_mb")
+    @classmethod
+    def validate_non_negative_limit(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("limit must be greater than or equal to 0")
         return v
 
     @field_validator("log_level")

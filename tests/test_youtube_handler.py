@@ -420,3 +420,131 @@ async def test_transfer_recovery_and_cleanup(outcome, attempts):
         for task_id in list(handler.tasks):
             handler.cleanup_task(task_id)
         handler.executor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_youtube_cancel_endpoint_aborts_and_cleans_temp_dir():
+    import threading
+
+    started = threading.Event()
+    allow_next = threading.Event()
+    created_dirs: list[Path] = []
+
+    def simulate_slow_download(url, download):
+        options = factory.call_args.args[0]
+        progress = options['progress_hooks'][0]
+        tmp_dir = Path(options['outtmpl']).parent
+        created_dirs.append(tmp_dir)
+        (tmp_dir / 'partial.mp4').write_bytes(b'partial')
+        progress({'status': 'downloading', 'downloaded_bytes': 128, 'total_bytes': 1024, 'speed': 128})
+        started.set()
+        allow_next.wait(timeout=3)
+        # 下一次进度回调应立刻触发 DownloadCancelledError
+        progress({'status': 'downloading', 'downloaded_bytes': 256, 'total_bytes': 1024, 'speed': 128})
+        return {'title': 'cancelled'}
+
+    app = create_app(Config(_env_file=None, rate_limit_per_minute=20))
+    api = app[VIDEO_API_KEY]
+    with patch('handlers.youtube_handler.yt_dlp.YoutubeDL') as factory:
+        factory.return_value.__enter__.return_value.extract_info.side_effect = simulate_slow_download
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.post('/api/ytb/download', json={'url': 'https://youtu.be/dQw4w9WgXcQ'})
+            assert resp.status == 200
+            task_id = (await resp.json())['task_id']
+            assert started.wait(timeout=3)
+
+            cancel_resp = await client.post(f'/api/ytb/cancel/{task_id}')
+            assert cancel_resp.status == 200
+            assert (await cancel_resp.json())['cancelled'] is True
+            allow_next.set()
+
+            # 等待后台线程响应取消并清盘
+            for _ in range(30):
+                if created_dirs and not created_dirs[0].exists():
+                    break
+                await __import__('asyncio').sleep(0.05)
+
+            assert created_dirs and not created_dirs[0].exists()
+            st_resp = await client.get(f'/api/ytb/status/{task_id}')
+            assert st_resp.status == 200
+            assert (await st_resp.json())['status'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_youtube_duration_and_size_limits_reject_and_abort():
+    import time
+
+    url = 'https://youtu.be/dQw4w9WgXcQ'
+    cfg = Config(_env_file=None, rate_limit_per_minute=20, max_video_duration_seconds=600, max_download_size_mb=10)
+    app = create_app(cfg)
+    api = app[VIDEO_API_KEY]
+
+    # 1. 下载前缓存命中：时长超限直接 413
+    api._extract_cache[url] = (
+        time.monotonic(),
+        {'media': [{'duration': 3600}], 'formats': [{'id': '720p', 'filesize': 1024}]},
+    )
+    async with TestClient(TestServer(app)) as client:
+        r1 = await client.post('/api/ytb/download', json={'url': url, 'format_id': '720p'})
+        assert r1.status == 413
+        assert '时长' in (await r1.json())['error']
+
+        # 2. 下载前缓存命中：预估体积超限直接 413
+        api._extract_cache[url] = (
+            time.monotonic(),
+            {'media': [{'duration': 120}], 'formats': [{'id': '1080p', 'filesize': 25 * 1024 * 1024}]},
+        )
+        r2 = await client.post('/api/ytb/download', json={'url': url, 'format_id': '1080p'})
+        assert r2.status == 413
+        assert '体积' in (await r2.json())['error']
+
+    # 3. 下载中实时熔断：progress_hook 报告超过 10 MB 立即中止并删除临时目录
+    handler = YouTubeHandler(cfg)
+    created_dirs: list[Path] = []
+
+    def simulate_oversized(u, download):
+        options = factory.call_args.args[0]
+        tmp_dir = Path(options['outtmpl']).parent
+        created_dirs.append(tmp_dir)
+        options['progress_hooks'][0]({
+            'status': 'downloading',
+            'downloaded_bytes': 11 * 1024 * 1024,
+            'total_bytes': 20 * 1024 * 1024,
+            'speed': 1024,
+        })
+        return {'title': 'too_big'}
+
+    try:
+        with patch('handlers.youtube_handler.yt_dlp.YoutubeDL') as factory:
+            factory.return_value.__enter__.return_value.extract_info.side_effect = simulate_oversized
+            tid, fut = await handler.start_download_task(url)
+            with pytest.raises(RuntimeError, match='体积超过'):
+                await fut
+            assert created_dirs and not created_dirs[0].exists()
+            assert handler.get_task_status(tid)['status'] == 'error'
+    finally:
+        for tid in list(handler.tasks):
+            handler.cleanup_task(tid)
+        handler.executor.shutdown()
+
+
+def test_cleanup_stale_temp_dirs_removes_only_expired_orphans():
+    import os
+    import tempfile
+    import time
+
+    handler = YouTubeHandler(Config(_env_file=None))
+    stale_dir = Path(tempfile.mkdtemp(prefix='xvideo_ytb_test_stale_'))
+    fresh_dir = Path(tempfile.mkdtemp(prefix='xvideo_ytb_test_fresh_'))
+    try:
+        old_ts = time.time() - 3600
+        os.utime(stale_dir, (old_ts, old_ts))
+        removed = handler.cleanup_stale_temp_dirs(max_age_seconds=1800)
+        assert removed >= 1
+        assert not stale_dir.exists()
+        assert fresh_dir.exists()
+    finally:
+        import shutil
+        shutil.rmtree(stale_dir, ignore_errors=True)
+        shutil.rmtree(fresh_dir, ignore_errors=True)
+        handler.executor.shutdown()

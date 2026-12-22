@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,14 @@ from config import Config
 from utils.validators import extract_youtube_id, is_youtube_url
 
 logger = logging.getLogger(__name__)
+
+
+class DownloadCancelledError(RuntimeError):
+    """用户主动取消下载任务"""
+
+
+class DownloadLimitExceededError(RuntimeError):
+    """视频时长或文件体积超出服务端保护上限"""
 
 _SAFE_FORMAT_RE = re.compile(r"^[A-Za-z0-9_+./<=\[\]-]{1,140}$")
 
@@ -465,23 +474,106 @@ class YouTubeHandler:
             "formats": curated_formats,
         }
 
-    def cleanup_expired_tasks(self) -> None:
-        """清理超过 TTL 的下载任务与临时目录，防止磁盘占用"""
+    def cleanup_expired_tasks(self) -> int:
+        """清理超过 TTL 的终态下载任务与临时目录，防止磁盘占用"""
         now = time.monotonic()
         expired = [
             tid
             for tid, task in list(self.tasks.items())
             if now - task.get("updated_at", now) > self.TASK_TTL_SECONDS
-            and task.get("status") in ("completed", "error")
+            and task.get("status") in ("completed", "error", "cancelled")
         ]
         for tid in expired:
             self.cleanup_task(tid)
+        return len(expired)
+
+    def cleanup_stale_temp_dirs(self, max_age_seconds: int = 1800) -> int:
+        """启动时扫描并清理上次异常退出遗留的孤儿临时目录"""
+        active_dirs = {
+            os.path.abspath(task["tmp_dir"])
+            for task in self.tasks.values()
+            if task.get("tmp_dir")
+        }
+        now = time.time()
+        removed = 0
+        tmp_root = Path(tempfile.gettempdir())
+        for path in tmp_root.glob("xvideo_ytb_*"):
+            if not path.is_dir():
+                continue
+            if os.path.abspath(str(path)) in active_dirs:
+                continue
+            try:
+                if now - path.stat().st_mtime > max_age_seconds:
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+
+    @property
+    def max_download_bytes(self) -> int:
+        mb = int(getattr(self.config, "max_download_size_mb", 0) or 0)
+        return mb * 1024 * 1024 if mb > 0 else 0
+
+    @property
+    def max_duration_seconds(self) -> int:
+        sec = int(getattr(self.config, "max_video_duration_seconds", 0) or 0)
+        return sec if sec > 0 else 0
+
+    def _duration_limit_message(self) -> str:
+        limit = self.max_duration_seconds
+        if limit >= 60 and limit % 60 == 0:
+            return f"视频时长超过服务器限制（上限 {limit // 60} 分钟）"
+        return f"视频时长超过服务器限制（上限 {limit} 秒）"
+
+    def _size_limit_message(self, preflight: bool = False) -> str:
+        mb = int(self.config.max_download_size_mb)
+        if preflight:
+            return f"所选画质预计体积超过服务器限制（上限 {mb} MB），请改选较低画质"
+        return f"媒体体积超过服务器限制（上限 {mb} MB），已中止下载"
+
+    def check_preflight_limits(
+        self,
+        duration: float | int | None = None,
+        estimated_bytes: int | None = None,
+    ) -> str | None:
+        """下载前校验视频时长与预估体积上限，超限时返回友好错误文本"""
+        if self.max_duration_seconds > 0 and duration and float(duration) > self.max_duration_seconds:
+            return self._duration_limit_message()
+        if self.max_download_bytes > 0 and estimated_bytes and int(estimated_bytes) > self.max_download_bytes:
+            return self._size_limit_message(preflight=True)
+        return None
+
+    def cancel_task(self, task_id: str) -> bool:
+        """主动中止指定下载任务并立即清理可用临时目录"""
+        task = self.tasks.get(task_id)
+        if not task:
+            return False
+        cancel_event = task.get("cancel_event")
+        if isinstance(cancel_event, threading.Event):
+            cancel_event.set()
+        prev_status = task.get("status")
+        task["status"] = "cancelled"
+        task["phase"] = "cancelled"
+        task["error"] = "已取消下载"
+        task["speed_text"] = ""
+        task["eta"] = None
+        task["updated_at"] = time.monotonic()
+        # 若任务尚未运行或已处于终态，立即释放磁盘；正在下载的线程会在 hook 抛出后于 finally 中清盘。
+        if prev_status in ("pending", "completed", "error", "cancelled"):
+            tmp_dir = task.get("tmp_dir")
+            if tmp_dir and os.path.isdir(tmp_dir):
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        return True
 
     def cleanup_task(self, task_id: str) -> None:
         """立即删除指定任务及其临时目录"""
         task = self.tasks.pop(task_id, None)
         if not task:
             return
+        cancel_event = task.get("cancel_event")
+        if isinstance(cancel_event, threading.Event):
+            cancel_event.set()
         tmp_dir = task.get("tmp_dir")
         if tmp_dir and os.path.isdir(tmp_dir):
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -559,6 +651,9 @@ class YouTubeHandler:
         task_id = uuid.uuid4().hex
         tmp_dir = tempfile.mkdtemp(prefix="xvideo_ytb_")
         now = time.monotonic()
+        cancel_event = threading.Event()
+        max_bytes = self.max_download_bytes
+        max_duration = self.max_duration_seconds
 
         task_state: dict[str, Any] = {
             "task_id": task_id,
@@ -577,13 +672,23 @@ class YouTubeHandler:
             "error": None,
             "updated_at": now,
             "tmp_dir": tmp_dir,
+            "cancel_event": cancel_event,
         }
         self.tasks[task_id] = task_state
 
         files_completed = 0
 
+        def _check_abort(downloaded: int = 0, total: int = 0) -> None:
+            if cancel_event.is_set() or task_id not in self.tasks:
+                raise DownloadCancelledError("已取消下载")
+            if max_bytes > 0 and (downloaded > max_bytes or total > max_bytes):
+                raise DownloadLimitExceededError(self._size_limit_message(preflight=False))
+
         def _progress_hook(d: dict[str, Any]) -> None:
             nonlocal files_completed
+            downloaded = int(d.get("downloaded_bytes") or 0)
+            total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+            _check_abort(downloaded=downloaded, total=total)
             state = self.tasks.get(task_id)
             if not state:
                 return
@@ -596,8 +701,6 @@ class YouTubeHandler:
                 else:
                     state["phase"] = "downloading_video"
 
-                downloaded = int(d.get("downloaded_bytes") or 0)
-                total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
                 spd = float(d.get("speed") or 0.0)
                 pct = (downloaded / total * 100.0) if total > 0 else state["percent"]
 
@@ -615,6 +718,7 @@ class YouTubeHandler:
                     state["phase"] = "extracting_audio" if extract_mp3 else "merging"
 
         def _postprocessor_hook(d: dict[str, Any]) -> None:
+            _check_abort()
             state = self.tasks.get(task_id)
             if not state:
                 return
@@ -633,6 +737,15 @@ class YouTubeHandler:
                 "postprocessor_hooks": [_postprocessor_hook],
             }
         )
+        if max_duration > 0:
+            def _duration_filter(info_dict: dict[str, Any], *, incomplete: bool = False) -> str | None:
+                _check_abort()
+                dur = info_dict.get("duration")
+                if dur and float(dur) > max_duration:
+                    raise DownloadLimitExceededError(self._duration_limit_message())
+                return None
+
+            ydl_opts["match_filter"] = _duration_filter
         if extract_mp3:
             ydl_opts["postprocessors"] = [
                 {
@@ -648,15 +761,20 @@ class YouTubeHandler:
             nonlocal files_completed
             state = self.tasks.get(task_id)
             try:
+                _check_abort()
                 retries = 0
                 refreshed = False
                 fallback = False
                 while True:
+                    _check_abort()
                     try:
                         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                             info = ydl.extract_info(url, download=True)
                         break
+                    except (DownloadCancelledError, DownloadLimitExceededError):
+                        raise
                     except Exception as exc:
+                        _check_abort()
                         lower = str(exc).lower()
                         # 只对已开始传输的媒体重新解析一次，不重试登录限制或限流。
                         if (not refreshed and state and state["downloaded_bytes"] > 0
@@ -678,10 +796,17 @@ class YouTubeHandler:
                         files_completed = 0
                         if state:
                             state.update(phase="retrying", speed_text="", eta=None)
-                        time.sleep(min(2 * max(1, retries), 6))
+                        if cancel_event.wait(min(2 * max(1, retries), 6)):
+                            raise DownloadCancelledError("已取消下载")
 
+                _check_abort()
                 if isinstance(info, dict) and isinstance(info.get("entries"), list) and info["entries"]:
                     info = next((e for e in info["entries"] if isinstance(e, dict)), info)
+
+                if max_duration > 0 and isinstance(info, dict):
+                    dur = info.get("duration")
+                    if dur and float(dur) > max_duration:
+                        raise DownloadLimitExceededError(self._duration_limit_message())
 
                 # 仅允许完整产物，排除 output.f401.mp4 等尚未合并的单轨文件。
                 candidates = [
@@ -693,6 +818,9 @@ class YouTubeHandler:
                 if not candidates:
                     raise RuntimeError("未找到下载完成的媒体文件")
                 final_file = max(candidates, key=lambda p: (p.suffix == f".{target_ext}", p.stat().st_size))
+                final_size = final_file.stat().st_size
+                if max_bytes > 0 and final_size > max_bytes:
+                    raise DownloadLimitExceededError(self._size_limit_message(preflight=False))
                 final_ext = final_file.suffix.lstrip(".").lower() or target_ext
 
                 mime_map = {
@@ -706,14 +834,15 @@ class YouTubeHandler:
                 }
                 title = ((info or {}).get("title") if isinstance(info, dict) else None) or "youtube_video"
 
+                _check_abort()
                 if state:
                     state["filepath"] = str(final_file)
                     state["filename"] = final_file.name
                     state["ext"] = final_ext
                     state["title"] = title
                     state["content_type"] = mime_map.get(final_ext, "application/octet-stream")
-                    state["total_bytes"] = final_file.stat().st_size
-                    state["downloaded_bytes"] = state["total_bytes"]
+                    state["total_bytes"] = final_size
+                    state["downloaded_bytes"] = final_size
                     state["percent"] = 100.0
                     state["speed_text"] = ""
                     state["eta"] = 0
@@ -721,6 +850,28 @@ class YouTubeHandler:
                     state["updated_at"] = time.monotonic()
                     state["status"] = "completed"
                 return self.tasks.get(task_id, {})
+            except DownloadCancelledError:
+                logger.info(f"YouTube 下载任务已取消 [{task_id}]")
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                if state:
+                    state["speed_text"] = ""
+                    state["eta"] = None
+                    state["phase"] = "cancelled"
+                    state["error"] = "已取消下载"
+                    state["updated_at"] = time.monotonic()
+                    state["status"] = "cancelled"
+                raise
+            except DownloadLimitExceededError as e:
+                logger.warning(f"YouTube 下载任务触达保护上限 [{task_id}]: {e}")
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                if state:
+                    state["speed_text"] = ""
+                    state["eta"] = None
+                    state["phase"] = "error"
+                    state["error"] = str(e)
+                    state["updated_at"] = time.monotonic()
+                    state["status"] = "error"
+                raise
             except Exception as e:
                 logger.error(f"YouTube 下载任务失败 [{task_id}]: {e}")
                 friendly = self.humanize_error(str(e), downloading=True)
