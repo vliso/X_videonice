@@ -88,6 +88,8 @@ python scripts/download_x_video.py 'https://x.com/user/status/123456789' -o ./do
 | `GET /media-proxy` | 传入 `url`，代理允许域名中的图片或封面，单个响应上限 15 MiB。 |
 | `GET /api/config` | 返回公开的 `ios_shortcut_url`。 |
 | `GET /shortcut` | 返回预填服务下载地址的 `XVideo.shortcut` 模板。 |
+| `GET /robots.txt` | 返回搜索引擎爬虫抓取规则与 Sitemap 地址。 |
+| `GET /sitemap.xml` | 返回适配主流搜索引擎的动态站点地图 XML。 |
 | `GET /health` | 返回 `{"status":"ok"}`，仅表示 HTTP 服务可响应。 |
 
 ### 解析与下载

@@ -3,7 +3,48 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>XVideo — X / Twitter 与 YouTube 媒体解析</title>
+    <title>XVideo — 免费在线 X / Twitter 与 YouTube 高清视频、动图、原图解析下载</title>
+    <meta name="description" content="XVideo 是一款简洁高效的免费在线 X (Twitter) 推文与 YouTube 视频解析下载工具，支持 4K/2K/1080P 高清 MP4 视频、实况动图 GIF、多张高清原图与 M4A/MP3 音频提取，支持 Apple 快捷指令，无需登录即开即用。">
+    <meta name="keywords" content="X视频下载,Twitter视频下载,推特视频解析,YouTube视频下载,YouTube 4K下载,YouTube音频提取,推文原图下载,在线视频解析,Apple快捷指令,XVideo">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+    <meta name="author" content="XVideo">
+    <meta name="application-name" content="XVideo">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <link rel="canonical" href="{{ORIGIN}}/">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%2309090b'/%3E%3Cpath fill='%23ffffff' d='M43.6 14h6.2L36.2 29.5 52.2 50H39.7l-9.8-12.8L18.7 50h-6.2l14.5-16.6L11.7 14h12.8l8.9 11.7zm-2.2 32.3h3.4L22.6 17.5h-3.7z'/%3E%3C/svg%3E">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="zh_CN">
+    <meta property="og:site_name" content="XVideo">
+    <meta property="og:title" content="XVideo — X / Twitter 与 YouTube 高清视频、原图解析下载">
+    <meta property="og:description" content="粘贴推文或 YouTube 链接，免费提取最高画质 MP4 视频、实况动图 GIF、高清原图与 M4A/MP3 音频，无需登录。">
+    <meta property="og:url" content="{{ORIGIN}}/">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="XVideo — X / Twitter 与 YouTube 媒体解析下载">
+    <meta name="twitter:description" content="一键解析下载 X (Twitter) 推文视频/动图/高清原图与 YouTube 多画质视频/音频，支持 Apple 快捷指令。">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "XVideo",
+      "url": "{{ORIGIN}}/",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "All",
+      "inLanguage": "zh-CN",
+      "description": "免费在线 X (Twitter) 推文全媒体与 YouTube 多画质视频、音频解析下载工具，无需登录。",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "CNY"
+      },
+      "featureList": [
+        "X / Twitter 推文多视频、实况动图 GIF 与高清原图全量提取",
+        "YouTube 4K / 2K / 1080P / 720P 多画质视频下载",
+        "YouTube M4A / MP3 纯音频提取",
+        "支持 iOS / macOS Apple 快捷指令一键保存"
+      ]
+    }
+    </script>
     <script>
         const THEME_KEY = 'xvideo_theme_v1';
         (function () {
@@ -16,7 +57,7 @@
             }
         })();
     </script>
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v={{ASSET_V}}">
 </head>
 <body>
     <!-- 背景层：Swarm Cursor 全屏舒缓散布 + 局部鼠标吸引粒子群 -->
@@ -249,7 +290,7 @@
 
     <div id="toast" class="glass-toast" role="status" aria-live="polite"></div>
 
-    <script src="/static/effects.js"></script>
-    <script src="/static/app.js"></script>
+    <script src="/static/effects.js?v={{ASSET_V}}"></script>
+    <script src="/static/app.js?v={{ASSET_V}}"></script>
 </body>
 </html>

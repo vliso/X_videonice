@@ -7,6 +7,7 @@ X / YouTube 视频与全媒体下载服务
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import os
 import plistlib
@@ -519,12 +520,81 @@ class VideoAPI:
             },
         )
 
+    @staticmethod
+    def _compute_asset_version() -> str:
+        """基于静态资源内容生成短哈希，发版升级后自动刷新浏览器缓存"""
+        digest = hashlib.sha256()
+        for name in ('style.css', 'effects.js', 'app.js'):
+            p = STATIC_DIR / name
+            if p.is_file():
+                digest.update(p.read_bytes())
+        return digest.hexdigest()[:10]
+
+    @staticmethod
+    def _request_origin(request: Request) -> str:
+        """安全推导当前请求对外公开的协议与域名（供 canonical / sitemap / robots 使用）"""
+        raw_scheme = (request.headers.get('X-Forwarded-Proto') or request.scheme or 'http').split(',')[0].strip().lower()
+        scheme = raw_scheme if raw_scheme in ('http', 'https') else 'http'
+        raw_host = (request.headers.get('X-Forwarded-Host') or request.host or 'localhost').split(',')[0].strip()
+        safe_host = re.sub(r'[^A-Za-z0-9._:\-\[\]]', '', raw_host) or 'localhost'
+        return f'{scheme}://{safe_host}'
+
     async def index(self, request: Request) -> Response:
-        """Web 首页"""
+        """Web 首页（注入动态 canonical 与静态资源版本哈希，防止升级后旧 JS 缓存错配）"""
         index_file = STATIC_DIR / 'index.html'
         if index_file.exists():
-            return web.Response(text=index_file.read_text(encoding='utf-8'), content_type='text/html')
+            origin = self._request_origin(request)
+            asset_v = getattr(self, '_asset_version', None) or self._compute_asset_version()
+            self._asset_version = asset_v
+            html = (
+                index_file.read_text(encoding='utf-8')
+                .replace('{{ORIGIN}}', origin)
+                .replace('{{ASSET_V}}', asset_v)
+            )
+            return web.Response(
+                text=html,
+                content_type='text/html',
+                headers={'Cache-Control': 'no-cache, must-revalidate'},
+            )
         return web.Response(text='前端文件未找到', status=404)
+
+    async def robots_txt(self, request: Request) -> Response:
+        """搜索引擎爬虫规则（放行首页收录，屏蔽 API 接口）"""
+        origin = self._request_origin(request)
+        body = (
+            'User-agent: *\n'
+            'Allow: /\n'
+            'Disallow: /extract\n'
+            'Disallow: /parse\n'
+            'Disallow: /download\n'
+            'Disallow: /api/\n'
+            'Disallow: /media-proxy\n'
+            f'Sitemap: {origin}/sitemap.xml\n'
+        )
+        return web.Response(
+            text=body,
+            content_type='text/plain',
+            headers={'Cache-Control': 'public, max-age=3600'},
+        )
+
+    async def sitemap_xml(self, request: Request) -> Response:
+        """动态站点地图（适配 Google / Bing / 百度等主流搜索引擎）"""
+        origin = self._request_origin(request)
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            '  <url>\n'
+            f'    <loc>{origin}/</loc>\n'
+            '    <changefreq>weekly</changefreq>\n'
+            '    <priority>1.0</priority>\n'
+            '  </url>\n'
+            '</urlset>\n'
+        )
+        return web.Response(
+            text=xml,
+            content_type='application/xml',
+            headers={'Cache-Control': 'public, max-age=3600'},
+        )
 
     async def download(self, request: Request) -> web.StreamResponse:
         """流式代理下载任意媒体（X 视频 / 实况动图 / 高清原图 + YouTube 视频/音频）
@@ -712,6 +782,8 @@ def create_app(config: Config | None = None) -> web.Application:
     app.router.add_get('/media-proxy', api.media_proxy)
     app.router.add_get('/api/config', api.public_config)
     app.router.add_get('/shortcut', api.shortcut_file)
+    app.router.add_get('/robots.txt', api.robots_txt)
+    app.router.add_get('/sitemap.xml', api.sitemap_xml)
     app.router.add_static('/static', path=str(STATIC_DIR), name='static')
 
     return app

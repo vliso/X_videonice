@@ -163,3 +163,31 @@ async def test_hls_fallback_streams_actual_file_and_cleans_up():
         call = api.handler.download_video.await_args
         assert call.kwargs['index'] == 2
         assert not call.args[1].parent.exists()
+
+
+@pytest.mark.asyncio
+async def test_seo_endpoints_and_asset_cache_busting():
+    """测试首页防缓存错配版本哈希、动态 canonical、robots.txt 与 sitemap.xml"""
+    config = Config(_env_file=None, rate_limit_per_minute=20)
+    app = create_app(config=config)
+    headers = {'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'x.vsve.cn'}
+    async with TestClient(TestServer(app)) as client:
+        home = await client.get('/', headers=headers)
+        assert home.status == 200
+        assert 'no-cache' in home.headers.get('Cache-Control', '')
+        html = await home.text()
+        assert 'https://x.vsve.cn/' in html
+        assert '{{ORIGIN}}' not in html
+        assert '{{ASSET_V}}' not in html
+        assert '/static/app.js?v=' in html
+        assert 'application/ld+json' in html
+
+        robots = await client.get('/robots.txt', headers=headers)
+        assert robots.status == 200
+        robots_text = await robots.text()
+        assert 'Disallow: /extract' in robots_text
+        assert 'Sitemap: https://x.vsve.cn/sitemap.xml' in robots_text
+
+        sitemap = await client.get('/sitemap.xml', headers=headers)
+        assert sitemap.status == 200
+        assert '<loc>https://x.vsve.cn/</loc>' in await sitemap.text()
