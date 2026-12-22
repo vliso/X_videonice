@@ -1,6 +1,6 @@
-# XVideo
+# XVideo (`v1.0.0`)
 
-XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页和 HTTP API 共用 [server.py](server.py)。另有独立的 X 视频命令行工具和 Telegram Bot。
+XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页和 HTTP API 共用 [server.py](server.py)（默认统一监听 `4202` 端口），支持自动化静态资源防缓存与主流搜索引擎 SEO 适配。另有独立的 X 视频命令行工具和 Telegram Bot。版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 - **X / Twitter** 支持带 `/status/数字ID` 的 HTTP 或 HTTPS 链接，可提取正文、作者、视频、动图和图片。网页支持按项下载或依次保存多项媒体。动图通常以 MP4 返回。
 - **YouTube** 可提取标题、简介摘要和可用格式。网页支持选择视频画质或音频格式。实际选项取决于来源和 FFmpeg，格式不可用时可能回退。

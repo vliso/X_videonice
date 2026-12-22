@@ -30,7 +30,7 @@ docker compose ps
 curl -f http://127.0.0.1:4202/health
 ```
 
-- **镜像标签规则**：推送 `v*` 正式标签自动发布 `:latest` 与具体版本号（如 `:1.1.0`）；推送 `main` 分支自动发布 `:edge`（可用 `XVIDEO_IMAGE=ghcr.io/vliso/x_videonice:edge` 切换测试版）。
+- **镜像标签规则**：推送 `v*` 正式标签自动发布 `:latest` 与具体版本号（如 `:1.0.0`、`:1.0`、`:1`）；推送 `main` 分支自动发布 `:edge`（可用 `XVIDEO_IMAGE=ghcr.io/vliso/x_videonice:edge` 切换测试版）。
 - **私有仓库镜像拉取**：若镜像包为私有，首次在服务器执行一次 `echo <GitHub_PAT> | docker login ghcr.io -u vliso --password-stdin` 即可；或在 GitHub Packages 设置中将镜像可见性改为 Public 实现免登录拉取。
 - **日常维护**：
   - 查看日志：`docker compose logs -f api`
