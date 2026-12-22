@@ -29,7 +29,6 @@ COPY --link --chown=1000:1000 server.py config.py bot.py ./
 COPY --link --chown=1000:1000 handlers/ handlers/
 COPY --link --chown=1000:1000 utils/ utils/
 COPY --link --chown=1000:1000 static/ static/
-COPY --link --chown=1000:1000 extension/ extension/
 
 # 切换到非 root 用户
 USER appuser

@@ -23,7 +23,6 @@ class Config(BaseSettings):
     youtube_cookie_file: str = ""  # YouTube cookies.txt 文件路径
     youtube_cookies_from_browser: str = ""  # 从本地浏览器读取 Cookie（如 chrome / safari）
     ios_shortcut_url: str = ""  # Apple 快捷指令 iCloud 分享链接（https://www.icloud.com/shortcuts/...）
-    extension_store_url: str = ""  # 可选：浏览器扩展商店安装链接（留空时点击直接下载内置扩展包）
     trust_proxy: bool = False  # 仅在部署于可信反向代理（如 Nginx）后时开启
 
     model_config = SettingsConfigDict(

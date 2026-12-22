@@ -163,25 +163,3 @@ async def test_hls_fallback_streams_actual_file_and_cleans_up():
         call = api.handler.download_video.await_args
         assert call.kwargs['index'] == 2
         assert not call.args[1].parent.exists()
-
-
-@pytest.mark.asyncio
-async def test_extension_zip_download():
-    """测试动态打包配套 MV3 浏览器扩展下载接口"""
-    import io
-    import zipfile
-
-    config = Config(_env_file=None, rate_limit_per_minute=20)
-    app = create_app(config=config)
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.get('/extension/xvideo-helper.zip')
-        assert resp.status == 200
-        assert resp.headers['Content-Type'] == 'application/zip'
-        payload = await resp.read()
-        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
-            names = set(zf.namelist())
-            assert 'xvideo-helper/manifest.json' in names
-            assert 'xvideo-helper/background.js' in names
-            assert 'xvideo-helper/bridge.js' in names
-            assert 'xvideo-helper/mp4-remuxer.js' in names
-            assert 'xvideo-helper/popup.html' in names

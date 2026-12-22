@@ -3,7 +3,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="xvideo-app" content="1">
     <title>XVideo — X / Twitter 与 YouTube 媒体解析</title>
     <script>
         const THEME_KEY = 'xvideo_theme_v1';
@@ -43,21 +42,15 @@
             <span class="brand-name">XVideo</span>
         </div>
 
-        <div class="dock-actions">
-            <button id="extensionBtn" class="ext-status-pill cursor-target" type="button" title="安装或查看 XVideo 本地代理浏览器扩展">
-                <span class="ext-status-dot" aria-hidden="true"></span>
-                <span id="extensionBtnLabel">本地代理扩展</span>
-            </button>
-            <button id="themeToggle" class="icon-pill-btn cursor-target" type="button" aria-label="切换浅色或深色主题" title="切换浅色 / 深色模式">
-                <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="4"/>
-                    <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
-                </svg>
-                <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
-                </svg>
-            </button>
-        </div>
+        <button id="themeToggle" class="icon-pill-btn cursor-target" type="button" aria-label="切换浅色或深色主题" title="切换浅色 / 深色模式">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+            </svg>
+        </button>
     </nav>
 
     <main class="stage">
@@ -246,35 +239,6 @@
                 <a class="star-border-btn secondary-star cursor-target" href="/shortcut" download="XVideo.shortcut">
                     <span class="star-inner"><span>下载 .shortcut 模板</span></span>
                 </a>
-            </div>
-        </div>
-    </div>
-
-    <!-- 本地代理浏览器扩展安装引导弹窗（与主站 Liquid Glass 规范一致） -->
-    <div id="extensionModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="extensionModalTitle" style="display: none;">
-        <div class="glass-card modal-card">
-            <div class="siri-rim" aria-hidden="true"></div>
-            <div class="modal-header">
-                <h3 id="extensionModalTitle">安装 XVideo 本地代理扩展</h3>
-                <button id="closeExtensionModal" class="ghost-icon-btn cursor-target" type="button" aria-label="关闭弹窗">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                        <path d="M18 6L6 18M6 6l12 12"/>
-                    </svg>
-                </button>
-            </div>
-            <p id="extensionModalDesc" class="modal-desc">安装配套浏览器扩展后，YouTube 与 X 解析及下载将 100% 走您本机的系统代理流量，不经过服务器中转。</p>
-            <ol class="step-list modal-steps">
-                <li><span>1</span>点击下方按钮下载扩展包 <code>xvideo-helper.zip</code> 并解压</li>
-                <li><span>2</span>打开 <code>chrome://extensions/</code> 开启右上角「开发者模式」</li>
-                <li><span>3</span>点击「加载已解压的扩展程序」选中目录，回到本页刷新即可</li>
-            </ol>
-            <div class="modal-actions">
-                <a id="downloadExtensionBtn" class="star-border-btn primary-star cursor-target" href="/extension/xvideo-helper.zip" download="xvideo-helper.zip">
-                    <span class="star-inner"><span>下载浏览器扩展 (.zip)</span></span>
-                </a>
-                <button id="fallbackServerBtn" class="star-border-btn secondary-star cursor-target" type="button" style="display: none;">
-                    <span class="star-inner"><span>暂不安装，尝试服务端解析</span></span>
-                </button>
             </div>
         </div>
     </div>
