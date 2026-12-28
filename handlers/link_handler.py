@@ -166,7 +166,45 @@ class LinkHandler:
         if fx_data and (fx_data["media"] or fx_data["tweet"].get("raw_text")):
             return fx_data
 
+        vx_data = await self._fetch_via_vxtwitter(tweet_id, url, session)
+        if vx_data and vx_data["media"]:
+            return vx_data
         return await self._extract_via_ytdlp_multi(url)
+
+    async def _fetch_via_vxtwitter(self, tweet_id, original_url, session):
+        api = f"https://api.vxtwitter.com/i/status/{tweet_id}"
+        try:
+            async with AsyncExitStack() as stack:
+                if session is None or session.closed:
+                    session = await stack.enter_async_context(aiohttp.ClientSession())
+                async with session.get(api, proxy=self.config.resolve_proxy(api),
+                                       timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    if resp.status != 200:
+                        return None
+                    data = await resp.json()
+            if str(data.get("tweetID")) != tweet_id:
+                return None
+            items = []
+            for item in data.get("media_extended") or []:
+                url = item.get("url") or ""
+                if not url.startswith(("https://video.twimg.com/", "https://pbs.twimg.com/")):
+                    continue
+                size = item.get("size") or {}
+                kind = item.get("type")
+                items.append({
+                    "url": url, "type": "photo" if kind == "image" else kind,
+                    "thumbnail_url": item.get("thumbnail_url"),
+                    "width": size.get("width"), "height": size.get("height"),
+                    "duration": float(item.get("duration_millis") or 0) / 1000,
+                })
+            return self._normalize_tweet(tweet_id, original_url, {
+                "author": {"name": data.get("user_name"), "screen_name": data.get("user_screen_name"),
+                           "avatar_url": data.get("user_profile_image_url")},
+                "text": data.get("text"), "created_at": data.get("date"), "media": {"all": items},
+            })
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+            logger.warning("VxTwitter 请求或解析失败: %s", type(exc).__name__)
+            return None
 
     async def _fetch_via_fxtwitter(
         self,
@@ -199,6 +237,9 @@ class LinkHandler:
         if not tweet:
             return None
 
+        return self._normalize_tweet(tweet_id, original_url, tweet)
+
+    def _normalize_tweet(self, tweet_id: str, original_url: str, tweet: dict) -> dict:
         author = tweet.get("author") or {}
         raw_text_obj = tweet.get("raw_text")
         raw_text = (raw_text_obj.get("text") if isinstance(raw_text_obj, dict) else None) or tweet.get("text") or ""

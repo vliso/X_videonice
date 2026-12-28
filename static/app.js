@@ -268,6 +268,11 @@ async function handleFetch() {
             throw new Error('未能提取到媒体内容');
         }
 
+        for (const key of ['visits', 'parses']) {
+            const value = response.headers.get('X-Site-' + key);
+            const counter = document.getElementById('site-' + key);
+            if (counter && value !== null) counter.textContent = Number(value).toLocaleString('zh-CN');
+        }
         const histTitle = (data.tweet?.title || data.tweet?.raw_text || data.tweet?.author_name || '媒体记录').split('\n')[0];
         saveHistory(url, histTitle);
         renderFullResult(data);

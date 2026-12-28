@@ -11,8 +11,13 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - TRUST_PROXY=true
+    volumes:
+      - usage-data:/app/data
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  usage-data:

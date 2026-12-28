@@ -7,8 +7,9 @@ from config import Config
 
 
 @pytest.fixture(autouse=True)
-def isolated_config(monkeypatch):
+def isolated_config(monkeypatch, tmp_path):
     monkeypatch.setitem(Config.model_config, 'env_file', None)
+    monkeypatch.setattr("server.DEFAULT_STATS_PATH", tmp_path / "usage.sqlite3")
     for key in os.environ.copy():
         if key.lower() in Config.model_fields:
             monkeypatch.delenv(key)

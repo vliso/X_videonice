@@ -1431,6 +1431,22 @@ body.has-result .stage {
     color: var(--text-muted);
 }
 
+.site-usage {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    margin-bottom: 8px;
+}
+.site-usage span { white-space: nowrap; }
+.site-usage strong {
+    color: var(--text-primary, inherit);
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin: 0 2px;
+}
+
 .glass-toast {
     position: fixed;
     left: 50%;

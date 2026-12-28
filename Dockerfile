@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 appuser \
     && useradd -m -u 1000 -g 1000 appuser \
+    && mkdir -p /app/data \
     && chown -R 1000:1000 /app
 
 # --link 独立层复制 Node.js，应用代码更新时客户端无需重复下载 Node 层

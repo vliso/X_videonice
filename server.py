@@ -25,6 +25,7 @@ from aiohttp import web
 from aiohttp.web import Request, Response
 
 from config import Config
+from utils.usage import usage_middleware
 from handlers.link_handler import LinkHandler
 from handlers.youtube_handler import (
     DownloadCancelledError,
@@ -35,6 +36,7 @@ from utils.validators import detect_platform, is_youtube_url
 
 # 静态文件目录
 STATIC_DIR = Path(__file__).parent / 'static'
+DEFAULT_STATS_PATH = STATIC_DIR.parent / "data" / "usage.sqlite3"
 
 # 仅允许代理的官方媒体与缩略图域名（防 SSRF）
 TWITTER_MEDIA_HOSTS = {
@@ -834,7 +836,7 @@ async def _close_http_session(app: web.Application) -> None:
         api.cleanup_all()
 
 
-def create_app(config: Config | None = None) -> web.Application:
+def create_app(config: Config | None = None, *, stats_path: Path | None = None) -> web.Application:
     """创建 aiohttp 应用"""
     api = VideoAPI(config=config)
 
@@ -843,7 +845,8 @@ def create_app(config: Config | None = None) -> web.Application:
             create_rate_limit_middleware(
                 api.config.rate_limit_per_minute,
                 trust_proxy=api.config.trust_proxy,
-            )
+            ),
+            usage_middleware(stats_path or DEFAULT_STATS_PATH),
         ]
     )
     app[VIDEO_API_KEY] = api

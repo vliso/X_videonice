@@ -96,6 +96,11 @@ async def test_health_and_extract_endpoints():
             assert data["media"][1]["kind"] == "gif"
             assert data["media"][2]["kind"] == "photo"
             assert data["video"]["url"] == "https://video.twimg.com/demo.mp4"
+            assert resp.headers["X-Site-Parses"] == "1"
+            cached = await client.get("/extract?url=https://x.com/user/status/123456")
+            assert cached.headers["X-Site-Parses"] == "2"
+            page = await (await client.get("/")).text()
+            assert 'id="site-parses">2<' in page
 
         # /media-proxy 只接受允许的媒体域名
         bad_proxy = await client.get("/media-proxy?url=https://example.com/evil.jpg")

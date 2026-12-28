@@ -70,3 +70,32 @@ async def test_download_uses_proxy_index_and_actual_extension(tmp_path):
     options = ydl.call_args.args[0]
     assert options['playlist_items'] == '2'
     assert options['proxy'] == 'http://localhost:1234'
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tweet_id", ["2137439307753525654", "999"])
+async def test_vx_fallback_after_fx_miss(tweet_id):
+    from unittest.mock import MagicMock
+
+    handler = LinkHandler()
+    url = "https://x.com/paluyyds/status/2137439307753525654?5F=_Ui9gb_vVWe7dbSCF3I&s=20"
+    handler._fetch_via_fxtwitter = AsyncMock(return_value=None)
+    handler._extract_via_ytdlp_multi = AsyncMock(return_value={"type": "unknown"})
+    session = MagicMock(closed=False)
+    response = session.get.return_value.__aenter__.return_value
+    response.status = 200
+    response.json = AsyncMock(return_value={
+        "tweetID": tweet_id,
+        "media_extended": [
+            {"type": "video", "url": f"https://video.twimg.com/{i}.mp4",
+             "duration_millis": 4016, "size": {"width": 960, "height": 540}}
+            for i in range(4)
+        ],
+    })
+    result = await handler.extract_full_tweet(url, session)
+    if tweet_id == "999":
+        handler._extract_via_ytdlp_multi.assert_awaited_once_with(url)
+    else:
+        handler._extract_via_ytdlp_multi.assert_not_awaited()
+        assert [m["index"] for m in result["media"]] == list(range(4))
+        assert result["media"][0]["duration"] == 4.016
+        assert result["media"][0]["width"] == 960
