@@ -1,5 +1,7 @@
 # XVideo (`v1.0.1`)
 
+**开发与发布** · 在任何设备上推送前，先读 [项目推送流程](PUSH.md)。提交候选通过检查后，出示确认卡，等用户选定 A、B 或 C，再执行远端操作。服务器默认使用 `latest`，普通推送只更新 `edge`。
+
 XVideo 提供 X / Twitter 推文和 YouTube 单视频的解析与下载。网页和 HTTP API 共用 [server.py](server.py)（默认统一监听 `4202` 端口），支持自动化静态资源防缓存与主流搜索引擎 SEO 适配。另有独立的 X 视频命令行工具和 Telegram Bot。版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 - **X / Twitter** 支持带 `/status/数字ID` 的 HTTP 或 HTTPS 链接，可提取正文、作者、视频、动图和图片。网页支持按项下载或依次保存多项媒体。动图通常以 MP4 返回。

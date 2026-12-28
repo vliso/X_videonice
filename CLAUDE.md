@@ -1,5 +1,7 @@
 # 开发说明
 
+涉及提交、推送、镜像更新或发版时，先读 [项目推送流程](PUSH.md)，逐阶段执行。第 4 阶段必须停下出示确认卡。换设备或更换候选提交后重新确认。
+
 当前项目以 `v1.0.0` 为初始基线版本。用户功能、启动和 API 以 [README](README.md) 为入口，版本变更记录在 [CHANGELOG.md](CHANGELOG.md)，部署维护在 [DEPLOY.md](DEPLOY.md)，Apple 快捷指令维护在 [ios_shortcut.md](ios_shortcut.md)。
 
 ## 修改位置

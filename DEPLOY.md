@@ -1,5 +1,7 @@
 # Web 与 API 部署
 
+发布者先执行 [项目推送流程](PUSH.md)。服务器维护者在收到第 6 阶段的验收结果后再更新。默认使用 `latest` 的服务器需要模式 B 或 C。先核对 Compose 配置与数据卷，再拉取镜像。
+
 [Compose 配置](docker-compose.yml) 默认拉取由 [GitHub Actions](.github/workflows/docker.yml) 预构建的多架构镜像（`linux/amd64` 与 `linux/arm64`，内置 Python 3.12、Node.js 24、FFmpeg 与 `yt-dlp`），宿主机与容器内部统一使用冷门端口 `4202`（避免与常用 `8080` 冲突）。本地 Python 运行、配置字段和接口见 [README](README.md)。
 
 ## 方式一：一行命令免源码部署（推荐）
